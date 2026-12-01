@@ -15376,13 +15376,66 @@ console.log("🔄 LIVE SCORE SYNC RUNNING", {
     premiumShowingTable =
       showingTable;
 
-    /*
- * Shared scorecard values have already been updated
- * by applyLiveScoreDataToTable().
+ /*
+ * Refresh the existing Hole Score controls using
+ * the latest synchronised scorecard values.
  *
- * Do NOT rebuild the premium scoring controls
- * during background synchronisation.
+ * Do not rebuild the controls or refresh GPS.
  */
+if (!premiumShowingTable && !premiumScoreEditBusy) {
+
+  const holeNumber = premiumHoleIndex + 1;
+  const playerNumber = premiumPlayerIndex + 1;
+
+  const hole = getHoleRowFromTable(holeNumber);
+
+  if (hole) {
+
+    const key = String(playerNumber);
+
+    const strokes =
+      hole.strokes_by_player?.[key];
+
+    const putts =
+      hole.putts_by_player?.[key];
+
+    const strokesWheel =
+      premScoreBtns?.querySelector("select");
+
+    const puttsWheel =
+      premPuttBtns?.querySelector("select");
+
+    const strokesSaveKey =
+      `${currentRoundId}:${holeNumber}:${playerNumber}:strokes`;
+
+    const puttsSaveKey =
+      `${currentRoundId}:${holeNumber}:${playerNumber}:putts`;
+
+    if (
+      strokesWheel &&
+      !premiumFailedScoreSaves.has(strokesSaveKey) &&
+      strokes !== null &&
+      strokes !== undefined &&
+      Number.isInteger(Number(strokes)) &&
+      Number(strokes) >= 1
+    ) {
+      strokesWheel.value =
+        String(Math.min(Number(strokes), 11));
+    }
+
+    if (
+      puttsWheel &&
+      !premiumFailedScoreSaves.has(puttsSaveKey) &&
+      putts !== null &&
+      putts !== undefined &&
+      Number.isInteger(Number(putts)) &&
+      Number(putts) >= 0 &&
+      Number(putts) <= 10
+    ) {
+      puttsWheel.value = String(putts);
+    }
+  }
+}
 
   } catch (error) {
     /*
