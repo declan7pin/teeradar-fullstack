@@ -17228,7 +17228,87 @@ for (let i=1; i<=holesCount; i++){
 }
 
 scoreBody.querySelectorAll("input").forEach((inp) => {
+
   inp.addEventListener("input", () => updateTotalsFromTable());
+
+  const field = inp.dataset.field;
+
+  if (field !== "strokes" && field !== "putts") {
+    return;
+  }
+
+  let saveQueue = Promise.resolve();
+
+  inp.addEventListener("input", () => {
+
+    if (!isLoggedIn() || !currentRoundId) {
+      return;
+    }
+
+    const holeNumber = Number(inp.dataset.hole);
+    const playerNumber = Number(inp.dataset.player);
+    const rawValue = inp.value.trim();
+
+    if (rawValue === "") {
+      return;
+    }
+
+    const value = Number(rawValue);
+
+    if (
+      !Number.isInteger(value) ||
+      value < (field === "strokes" ? 1 : 0)
+    ) {
+      return;
+    }
+
+    const roundId = currentRoundId;
+
+    premiumScoreEditVersion++;
+    premiumScoreEditBusy = true;
+
+    saveQueue = saveQueue.then(async () => {
+
+      if (currentRoundId !== roundId) {
+        return;
+      }
+
+      premiumScoreEditBusy = true;
+
+      const saveKey =
+        `${roundId}:${holeNumber}:${playerNumber}:${field}`;
+
+      try {
+
+        await savePremiumPlayerScore(
+          holeNumber,
+          playerNumber,
+          { [field]: value }
+        );
+
+        premiumFailedScoreSaves.delete(saveKey);
+
+      } catch (err) {
+
+        console.error("Scorecard save failed:", err);
+
+        setToast(
+          rightToast,
+          "Scorecard save failed. Please re-enter the score.",
+          false
+        );
+
+      } finally {
+
+        premiumScoreEditVersion++;
+        premiumScoreEditBusy = false;
+
+      }
+
+    });
+
+  });
+
 });
 
 updateTotalsFromTable();
