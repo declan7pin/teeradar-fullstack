@@ -15382,12 +15382,14 @@ console.log("🔄 LIVE SCORE SYNC RUNNING", {
  *
  * Do not rebuild the controls or refresh GPS.
  */
-if (!premiumShowingTable && !premiumScoreEditBusy) {
+if (!premiumScoreEditBusy) {
 
   const holeNumber = premiumHoleIndex + 1;
   const playerNumber = premiumPlayerIndex + 1;
 
-  const hole = getHoleRowFromTable(holeNumber);
+  const hole = freshRound.holesData.find(
+    h => Number(h.hole_number) === holeNumber
+  );
 
   if (hole) {
 
