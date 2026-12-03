@@ -1610,8 +1610,12 @@ holes = r.holesData.map((h, idx) => ({
       const totalShots = rounds.reduce((s,r)=> s + (Number.isFinite(r.totalShots)?r.totalShots:0), 0);
       const totalPutts = rounds.reduce((s,r)=> s + (Number.isFinite(r.totalPutts)?r.totalPutts:0), 0);
       const totalHoles = rounds.reduce((s, r) => {
-  const hc = Number(r.holesCount || (Array.isArray(r.holes) ? r.holes.length : 0) || 0);
-  return s + (Number.isFinite(hc) ? hc : 0);
+  const playedHoles = (r.holes || []).filter(h =>
+    Number.isInteger(h.shots) &&
+    h.shots > 0
+  );
+
+  return s + playedHoles.length;
 }, 0);
 
       const scores = rounds.map(r => r.totalScore).filter(Number.isFinite);
