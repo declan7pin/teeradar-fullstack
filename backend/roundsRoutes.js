@@ -3718,6 +3718,7 @@ router.get("/", requireAuth, async (req, res) => {
           r.player_names,
           r.player_user_ids,
           r.shared_upcoming_round_id,
+          r.finished_at,
 
           CASE
             WHEN r.user_id = $1
@@ -3874,13 +3875,14 @@ router.get("/", requireAuth, async (req, res) => {
     // player has completed EVERY hole.
     // -------------------------------------------------
     const rounds =
-      allRounds.filter(
-        (round) =>
-          round.is_complete === true ||
-          String(
-            round.is_complete
-          ).toLowerCase() === "true"
-      );
+  allRounds.filter(
+    (round) =>
+      Boolean(round.finished_at) ||
+      round.is_complete === true ||
+      String(
+        round.is_complete
+      ).toLowerCase() === "true"
+  );
 
     // -------------------------------------------------
     // ROUND IN PROGRESS
@@ -3889,16 +3891,16 @@ router.get("/", requireAuth, async (req, res) => {
     // master scorecard remains here for everybody.
     // -------------------------------------------------
     const activeRounds =
-      allRounds.filter(
-        (round) =>
-          !(
-            round.is_complete === true ||
-            String(
-              round.is_complete
-            ).toLowerCase() ===
-              "true"
-          )
-      );
+  allRounds.filter(
+    (round) =>
+      !round.finished_at &&
+      !(
+        round.is_complete === true ||
+        String(
+          round.is_complete
+        ).toLowerCase() === "true"
+      )
+  );
 
     console.log(
       "🏌️ GET /api/rounds",
