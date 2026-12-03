@@ -4944,6 +4944,75 @@ router.post("/from-upcoming/:upcomingId", requireAuth, async (req, res) => {
     });
   }
 });
+
+// -------------------------------------------------
+// Save and finish a round, including incomplete rounds.
+// Does not modify scores, putts or tracked shots.
+// -------------------------------------------------
+router.post("/:id/finish", requireAuth, async (req, res) => {
+  try {
+    const userId = Number(req.user?.id);
+    const roundId = Number(req.params.id);
+
+    if (!Number.isInteger(userId) || userId <= 0) {
+      return res.status(401).json({
+        ok: false,
+        error: "unauthorised"
+      });
+    }
+
+    if (!Number.isInteger(roundId) || roundId <= 0) {
+      return res.status(400).json({
+        ok: false,
+        error: "invalid round id"
+      });
+    }
+
+    const access = await getRoundViewerAccess(
+      roundId,
+      userId
+    );
+
+    if (!access.can_access || !access.is_owner) {
+      return res.status(403).json({
+        ok: false,
+        error: "Only the round owner can finish this shared round."
+      });
+    }
+
+    const result = await db.query(
+      `
+      UPDATE rounds
+      SET finished_at = COALESCE(finished_at, NOW())
+      WHERE id = $1
+        AND user_id = $2
+        AND linked_master_round_id IS NULL
+      RETURNING id, finished_at;
+      `,
+      [roundId, userId]
+    );
+
+    if (!result.rows.length) {
+      return res.status(404).json({
+        ok: false,
+        error: "round not found"
+      });
+    }
+
+    return res.json({
+      ok: true,
+      round: result.rows[0]
+    });
+
+  } catch (err) {
+    console.error("Finish round failed:", err);
+
+    return res.status(500).json({
+      ok: false,
+      error: "Could not finish round"
+    });
+  }
+});
 // Get one round + holes (must own it)
 router.get("/:id", requireAuth, async (req, res) => {
   try {
