@@ -729,7 +729,8 @@ async function getRoundWithHoles(roundId) {
    players_count, player_names, player_user_ids,
    shared_upcoming_round_id,
    linked_master_round_id,
-   linked_player_number
+linked_player_number,
+finished_at
     FROM rounds
     WHERE id = $1
     LIMIT 1;
@@ -1269,7 +1270,7 @@ async function recalculateTeeRadarHandicap(userId) {
       date: new Date(r.created_at || 0).getTime(),
       diff: handicapDiffFromRound(r),
     }))
-    .filter((r) => Number.isFinite(Number(r.diff)))
+    .filter((r) => Number.isFinite(r.diff))
     .sort((a, b) => b.date - a.date);
   console.log("🏌️ HANDICAP DEBUG", {
   userId,
