@@ -1326,7 +1326,18 @@ function getPlayerValue(h, field, playerIndex){
     })();
 
     // ---------- Helpers ----------
-    function safeNum(x){ const n = Number(x); return Number.isFinite(n) ? n : null; }
+    function safeNum(x) {
+  if (
+    x === null ||
+    x === undefined ||
+    (typeof x === "string" && x.trim() === "")
+  ) {
+    return null;
+  }
+
+  const n = Number(x);
+  return Number.isFinite(n) ? n : null;
+}
     function fmt1(n){ if (!Number.isFinite(n)) return "—"; return (Math.round(n*10)/10).toFixed(1); }
     function fmtPct(n){ if (!Number.isFinite(n)) return "—"; return Math.round(n) + "%"; }
     function parseDateMaybe(v){ if (!v) return null; const d = new Date(v); return isNaN(d.getTime()) ? null : d; }
