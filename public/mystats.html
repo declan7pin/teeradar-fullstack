@@ -686,6 +686,44 @@ body.stats-loading #statsContent{
 
 <div id="statsContent">
 
+  <!-- ========================================= -->
+  <!-- MY STATS MAIN NAVIGATION -->
+  <!-- ========================================= -->
+
+  <div class="card" style="margin-bottom:12px;">
+
+    <div class="tabs" role="tablist"
+         aria-label="My Stats sections"
+         style="margin-top:0;">
+
+      <button
+        class="tab active"
+        id="roundStatsTab"
+        type="button"
+        role="tab"
+        aria-selected="true">
+        Round Stats
+      </button>
+
+      <button
+        class="tab"
+        id="trackedShotsTab"
+        type="button"
+        role="tab"
+        aria-selected="false">
+        Tracked Shots
+      </button>
+
+    </div>
+
+  </div>
+
+  <!-- ========================================= -->
+  <!-- EXISTING ROUND STATS -->
+  <!-- ========================================= -->
+
+  <div id="roundStatsSection">
+
     <div class="card">
       <div class="pill" id="rangePill">Range: Last 5 rounds</div>
 
@@ -899,13 +937,317 @@ body.stats-loading #statsContent{
           <tbody id="hardHolesBody"></tbody>
         </table>
       </div>
+        </div>
+
+  </div> <!-- /roundStatsSection -->
+
+
+  <!-- ========================================= -->
+  <!-- TRACKED SHOTS SECTION -->
+  <!-- ========================================= -->
+
+  <div id="trackedShotsSection" style="display:none;">
+
+    <div class="card">
+
+      <h2>Club Statistics</h2>
+
+      <div class="mini">
+        Your club performance based on GPS tracked shots.
+        Distances represent total shot distance.
+      </div>
+
+      <div class="kpis">
+
+        <div class="kpi">
+          <div class="label">Total tracked shots</div>
+          <div class="value" id="trackedTotalShots">—</div>
+          <div class="hint">Shots recorded using GPS tracking</div>
+        </div>
+
+        <div class="kpi">
+          <div class="label">Clubs used</div>
+          <div class="value" id="trackedClubsUsed">—</div>
+          <div class="hint">Different clubs recorded</div>
+        </div>
+
+        <div class="kpi">
+          <div class="label">Longest shot</div>
+          <div class="value" id="trackedLongestShot">—</div>
+          <div class="hint">Longest valid GPS shot distance</div>
+        </div>
+
+      </div>
+
+      <div class="sectionTitle">
+        Club Distance Breakdown
+      </div>
+
+      <div class="mini">
+        Average distance and total times each club has been used.
+      </div>
+
+      <div style="overflow-x:auto;">
+
+        <table>
+          <thead>
+            <tr>
+              <th>Club</th>
+              <th class="nowrap">Avg distance</th>
+              <th class="nowrap">Times used</th>
+            </tr>
+          </thead>
+
+          <tbody id="trackedClubsBody">
+            <tr>
+              <td colspan="3" class="muted">
+                Loading tracked shot statistics...
+              </td>
+            </tr>
+          </tbody>
+
+        </table>
+
+      </div>
+
     </div>
 
-  </div> <!-- /statsContent -->
+    <!-- SELECTED CLUB DETAILS -->
 
-  </div> <!-- ✅ keep this line; we’ll close #app properly below -->
+    <div class="card" id="trackedClubDetails"
+         style="margin-top:12px;display:none;">
 
-  <script>
+      <h2 id="trackedClubTitle">Club Details</h2>
+
+      <div class="kpis">
+
+        <div class="kpi">
+          <div class="label">Average distance</div>
+          <div class="value" id="trackedClubAverage">—</div>
+        </div>
+
+        <div class="kpi">
+          <div class="label">Longest shot</div>
+          <div class="value" id="trackedClubLongest">—</div>
+        </div>
+
+        <div class="kpi">
+          <div class="label">Times used</div>
+          <div class="value" id="trackedClubUses">—</div>
+        </div>
+
+      </div>
+
+      
+<div class="sectionTitle">Shot Distance History</div>
+
+<div style="
+  background:#ffffff;
+  border:1px solid #e5e7eb;
+  border-radius:14px;
+  padding:12px;
+  margin-bottom:20px;
+">
+  
+<!-- SHOT DISTANCE GRAPH -->
+<div class="sectionTitle">Shot Distance History</div>
+
+<div style="
+  background:#ffffff;
+  border:1px solid #e5e7eb;
+  border-radius:14px;
+  padding:12px;
+  margin-bottom:20px;
+">
+  <div id="trackedClubDistanceChart" style="
+    width:100%;
+    min-height:180px;
+    overflow:hidden;
+  ">
+    Select a club to view its distance graph.
+  </div>
+</div>
+
+<!-- CLUB DISTANCE CONSISTENCY -->
+<div style="
+  margin:18px 0;
+  padding:16px;
+  border:1px solid #e5e7eb;
+  border-radius:14px;
+">
+  <div class="sectionTitle" style="margin-top:0;">
+    Distance Consistency
+  </div>
+
+  <div style="
+    display:flex;
+    justify-content:space-between;
+    align-items:center;
+    gap:12px;
+    margin:12px 0;
+  ">
+    <div>
+      <div id="trackedClubConsistency"
+        style="font-size:28px;font-weight:900;">
+        —
+      </div>
+
+      <div id="trackedClubConsistencyRating" class="mini">
+        Select a club
+      </div>
+    </div>
+
+    <div style="text-align:right;">
+      <div class="mini">Typical spread</div>
+      <div id="trackedClubSpread"
+        style="font-size:22px;font-weight:800;">
+        —
+      </div>
+    </div>
+  </div>
+
+  <div style="
+    height:10px;
+    background:#e5e7eb;
+    border-radius:999px;
+    overflow:hidden;
+  ">
+    <div id="trackedClubConsistencyBar" style="
+      width:0%;
+      height:100%;
+      background:#16a34a;
+      border-radius:999px;
+      transition:width .3s ease;
+    "></div>
+  </div>
+
+  <div class="mini" style="margin-top:10px;">
+    Based on your GPS-tracked shot distances.
+    Minimum 5 measured shots required.
+  </div>
+</div>
+
+
+<!-- RECENT SHOT HISTORY -->
+<div class="sectionTitle">Recent Shot Distances</div>
+
+<div class="mini" style="margin:8px 0 12px;">
+  Select a recorded shot to review its classification
+  and whether it contributes to your club average.
+</div>
+
+<div id="trackedClubHistory" class="mini">
+  Select a club to view its shot history.
+</div>
+
+<!-- SHOT CLASSIFICATION EDITOR -->
+<div
+  id="trackedShotClassificationEditor"
+  style="
+    display:none;
+    margin-top:18px;
+    padding:18px;
+    border:1px solid #bfecee;
+    border-radius:18px;
+    background:#f4fbfa;
+  "
+>
+  <div class="sectionTitle" style="margin-top:0;">
+    Classify Shot
+  </div>
+
+  <div
+    id="trackedShotClassificationInfo"
+    class="mini"
+    style="margin:8px 0 16px;"
+  ></div>
+
+  <label
+    for="trackedShotType"
+    style="display:block;font-weight:900;margin-bottom:8px;"
+  >
+    Shot Type
+  </label>
+
+  <select
+    id="trackedShotType"
+    style="
+      width:100%;
+      min-height:48px;
+      padding:12px;
+      border:1px solid #dbe5ea;
+      border-radius:12px;
+      background:white;
+      font-size:16px;
+      margin-bottom:16px;
+    "
+  >
+    <option value="full">Full Shot</option>
+    <option value="chip_pitch">Chip / Pitch</option>
+    <option value="punch_recovery">Punch / Recovery</option>
+    <option value="gps_error">GPS Error</option>
+    <option value="other">Other</option>
+  </select>
+
+  <label
+    style="
+      display:flex;
+      align-items:center;
+      gap:12px;
+      font-weight:850;
+      margin-bottom:18px;
+      cursor:pointer;
+    "
+  >
+    <input
+      type="checkbox"
+      id="trackedShotIncludeAverage"
+      style="width:22px;height:22px;accent-color:#00796b;"
+    />
+    Include in club average
+  </label>
+
+  <div class="actions" style="justify-content:flex-start;">
+    <button
+      type="button"
+      class="btn primary"
+      id="trackedShotSaveClassification"
+    >
+      Save Classification
+    </button>
+
+    <button
+      type="button"
+      class="btn"
+      id="trackedShotCancelClassification"
+    >
+      Cancel
+    </button>
+  </div>
+
+  <div
+    id="trackedShotClassificationStatus"
+    class="mini"
+    role="status"
+    aria-live="polite"
+    style="margin-top:12px;"
+  ></div>
+</div>
+
+
+
+
+
+    </div>
+
+  </div> <!-- /trackedShotsSection -->
+
+
+</div> <!-- /statsContent -->
+
+</div> <!-- /app -->
+
+<script>
     const API_BASE = "https://teeradar.com.au";
 
     /* ✅✅✅ ONLY CHANGES BELOW ✅✅✅ */
@@ -1821,8 +2163,711 @@ holes = r.holesData.map((h, idx) => ({
       `;
     }
 
-    // ---------- Render ----------
-    let ALL = [];
+  
+// =========================================
+// TRACKED SHOTS — CLUB STATISTICS
+// =========================================
+
+let trackedClubStats = [];
+let selectedTrackedClub = null;
+
+function trackedDistanceLabel(value) {
+  if (value === null || value === undefined || value === "") {
+    return "—";
+  }
+
+  const n = Number(value);
+  return Number.isFinite(n) ? `${Math.round(n)} m` : "—";
+}
+
+
+function renderTrackedClubDistanceChart(club) {
+  const container = document.getElementById("trackedClubDistanceChart");
+  if (!container) return;
+
+  const shots = (Array.isArray(club.history) ? club.history : [])
+  .filter(shot =>
+    shot.include_in_average !== false &&
+    shot.distance_metres !== null &&
+    shot.distance_metres !== undefined &&
+    shot.distance_metres !== "" &&
+    Number.isFinite(Number(shot.distance_metres)) &&
+    Number(shot.distance_metres) > 0
+  )
+  .reverse();
+
+  if (!shots.length) {
+    container.textContent = "No measured shots available for this club.";
+    return;
+  }
+
+  const distances = shots.map(shot => Number(shot.distance_metres));
+
+  const average = distances.reduce((sum, d) => sum + d, 0) / distances.length;
+
+  const sorted = [...distances].sort((a, b) => a - b);
+  const middle = Math.floor(sorted.length / 2);
+  const median = sorted.length % 2
+    ? sorted[middle]
+    : (sorted[middle - 1] + sorted[middle]) / 2;
+
+  const width = 600;
+  const height = 270;
+  const left = 48;
+  const right = 20;
+  const top = 20;
+  const bottom = 40;
+
+  const plotWidth = width - left - right;
+  const plotHeight = height - top - bottom;
+
+  const maxDistance = Math.max(50, ...distances, average, median);
+  const yMax = Math.ceil((maxDistance + 15) / 25) * 25;
+
+  const x = index =>
+    left + (distances.length === 1
+      ? plotWidth / 2
+      : index * plotWidth / (distances.length - 1));
+
+  const y = distance =>
+    top + plotHeight - (distance / yMax) * plotHeight;
+
+  const grid = Array.from({ length: 5 }, (_, i) => {
+    const value = yMax * i / 4;
+    const py = y(value);
+
+    return `
+      <line x1="${left}" y1="${py}" x2="${width - right}"
+        y2="${py}" stroke="#e5e7eb" stroke-width="1"/>
+      <text x="${left - 8}" y="${py + 4}"
+        text-anchor="end" font-size="11" fill="#64748b">
+        ${Math.round(value)}
+      </text>
+    `;
+  }).join("");
+
+  const points = distances
+    .map((distance, index) => `${x(index)},${y(distance)}`)
+    .join(" ");
+
+  const circles = distances.map((distance, index) => `
+    <circle cx="${x(index)}" cy="${y(distance)}" r="5"
+      fill="#0f766e" stroke="white" stroke-width="2">
+      <title>Shot ${index + 1}: ${Math.round(distance)} m</title>
+    </circle>
+  `).join("");
+
+  container.innerHTML = `
+    <div style="display:flex;gap:16px;flex-wrap:wrap;
+      margin-bottom:12px;font-size:13px;font-weight:700;">
+      <span style="color:#2563eb">
+        ━ Average: ${Math.round(average)} m
+      </span>
+      <span style="color:#16a34a">
+        ━ Median: ${Math.round(median)} m
+      </span>
+      <span style="color:#64748b">
+        ${distances.length} measured shots
+      </span>
+    </div>
+
+    <svg viewBox="0 0 ${width} ${height}"
+      style="width:100%;height:auto;display:block;"
+      role="img"
+      aria-label="Shot distances with average and median reference lines">
+
+      ${grid}
+
+      <line x1="${left}" y1="${y(average)}"
+        x2="${width - right}" y2="${y(average)}"
+        stroke="#2563eb" stroke-width="2"
+        stroke-dasharray="8 5"/>
+
+      <line x1="${left}" y1="${y(median)}"
+        x2="${width - right}" y2="${y(median)}"
+        stroke="#16a34a" stroke-width="2"
+        stroke-dasharray="4 4"/>
+
+      <polyline points="${points}"
+        fill="none" stroke="#0f766e"
+        stroke-width="2.5" stroke-linejoin="round"
+        stroke-linecap="round"/>
+
+      ${circles}
+
+      <text x="${width / 2}" y="${height - 6}"
+        text-anchor="middle" font-size="12" fill="#64748b">
+        Tracked shots (oldest to newest)
+      </text>
+    </svg>
+  `;
+}
+
+
+function renderTrackedClubConsistency(club) {
+  const scoreEl = document.getElementById("trackedClubConsistency");
+  const ratingEl = document.getElementById("trackedClubConsistencyRating");
+  const spreadEl = document.getElementById("trackedClubSpread");
+  const barEl = document.getElementById("trackedClubConsistencyBar");
+
+  if (!scoreEl || !ratingEl || !spreadEl || !barEl) return;
+
+  
+const distances = (Array.isArray(club.history) ? club.history : [])
+  .filter(shot =>
+    shot.include_in_average !== false &&
+    shot.distance_metres !== null &&
+    shot.distance_metres !== undefined &&
+    shot.distance_metres !== "" &&
+    Number.isFinite(Number(shot.distance_metres)) &&
+    Number(shot.distance_metres) > 0
+  )
+  .map(shot => Number(shot.distance_metres));
+
+
+  if (distances.length < 5) {
+    scoreEl.textContent = "—";
+    ratingEl.textContent = `Need ${5 - distances.length} more measured shots`;
+    spreadEl.textContent = "—";
+    barEl.style.width = "0%";
+    return;
+  }
+
+  const average =
+    distances.reduce((sum, distance) => sum + distance, 0) /
+    distances.length;
+
+  const variance =
+    distances.reduce(
+      (sum, distance) => sum + Math.pow(distance - average, 2),
+      0
+    ) / distances.length;
+
+  const standardDeviation = Math.sqrt(variance);
+
+  const consistency = Math.max(
+    0,
+    Math.min(100, (1 - standardDeviation / average) * 100)
+  );
+
+  let rating;
+  let colour;
+
+  if (consistency >= 90) {
+    rating = "Excellent";
+    colour = "#16a34a";
+  } else if (consistency >= 80) {
+    rating = "Very consistent";
+    colour = "#22c55e";
+  } else if (consistency >= 70) {
+    rating = "Consistent";
+    colour = "#ca8a04";
+  } else if (consistency >= 60) {
+    rating = "Variable";
+    colour = "#f97316";
+  } else {
+    rating = "Inconsistent";
+    colour = "#dc2626";
+  }
+
+  scoreEl.textContent = `${Math.round(consistency)}%`;
+  ratingEl.textContent = rating;
+  ratingEl.style.color = colour;
+
+  spreadEl.textContent = `±${Math.round(standardDeviation)} m`;
+
+  barEl.style.width = `${consistency}%`;
+  barEl.style.background = colour;
+}
+
+
+function openTrackedShotClassification(shot) {
+  const editor = document.getElementById(
+    "trackedShotClassificationEditor"
+  );
+
+  const info = document.getElementById(
+    "trackedShotClassificationInfo"
+  );
+
+  const typeSelect = document.getElementById(
+    "trackedShotType"
+  );
+
+  const includeCheckbox = document.getElementById(
+    "trackedShotIncludeAverage"
+  );
+
+  const status = document.getElementById(
+    "trackedShotClassificationStatus"
+  );
+
+  if (!editor || !info || !typeSelect || !includeCheckbox) {
+    return;
+  }
+
+  const shotId = Number(shot?.id);
+
+  if (!Number.isSafeInteger(shotId) || shotId <= 0) {
+    return;
+  }
+
+  // Remember which shot is being edited.
+  editor.dataset.shotId = String(shotId);
+
+  const date = parseDateMaybe(shot.date);
+  const dateText = date ? dateLabel(date) : "Unknown date";
+
+  info.textContent =
+    `${selectedTrackedClub || "Club"} • ` +
+    `${dateText} • ` +
+    `Hole ${shot.hole_number ?? "—"} • ` +
+    `${trackedDistanceLabel(shot.distance_metres)}`;
+
+  const allowedTypes = [
+    "full",
+    "chip_pitch",
+    "punch_recovery",
+    "gps_error",
+    "other"
+  ];
+
+  const savedType = String(shot.shot_type || "full");
+
+  typeSelect.value = allowedTypes.includes(savedType)
+    ? savedType
+    : "full";
+
+  includeCheckbox.checked =
+    shot.include_in_average !== false;
+
+  if (status) {
+    status.textContent = "";
+  }
+
+  editor.style.display = "block";
+
+  editor.scrollIntoView({
+    behavior: "smooth",
+    block: "nearest"
+  });
+}
+
+  
+function setupTrackedShotTypeDefaults() {
+  const typeSelect = document.getElementById("trackedShotType");
+  const includeCheckbox = document.getElementById(
+    "trackedShotIncludeAverage"
+  );
+
+  if (!typeSelect || !includeCheckbox) return;
+
+  typeSelect.addEventListener("change", () => {
+    // Full shots are included by default.
+    // All other shot types are excluded by default.
+    includeCheckbox.checked = typeSelect.value === "full";
+  });
+}
+
+setupTrackedShotTypeDefaults();
+
+  
+async function saveTrackedShotClassification() {
+  const editor = document.getElementById(
+    "trackedShotClassificationEditor"
+  );
+
+  const typeSelect = document.getElementById("trackedShotType");
+  const includeCheckbox = document.getElementById(
+    "trackedShotIncludeAverage"
+  );
+  const saveButton = document.getElementById(
+    "trackedShotSaveClassification"
+  );
+  const status = document.getElementById(
+    "trackedShotClassificationStatus"
+  );
+
+  const shotId = Number(editor?.dataset.shotId);
+
+  if (!Number.isSafeInteger(shotId) || shotId <= 0) {
+    if (status) status.textContent = "Please select a valid shot.";
+    return;
+  }
+
+  if (saveButton.disabled) return;
+
+  const shotType = typeSelect.value;
+  const includeInAverage = includeCheckbox.checked;
+
+  saveButton.disabled = true;
+  saveButton.textContent = "Saving...";
+
+  if (status) {
+    status.textContent = "Saving classification...";
+  }
+
+  try {
+    const result = await api(
+      `/api/rounds/shots/${shotId}/classification`,
+      {
+        method: "PATCH",
+        body: JSON.stringify({
+          shot_type: shotType,
+          include_in_average: includeInAverage
+        })
+      }
+    );
+
+    if (!result?.ok) {
+      throw new Error(
+        result?.error || "Unable to save classification"
+      );
+    }
+
+    // Close the editor after a successful save.
+    editor.style.display = "none";
+    delete editor.dataset.shotId;
+
+    // Refresh club averages, graph, consistency and history.
+    await loadTrackedClubStats();
+
+  } catch (error) {
+    console.error("Shot classification save failed:", error);
+
+    if (status) {
+      status.textContent =
+        `Unable to save: ${error.message || "Unknown error"}`;
+    }
+
+  } finally {
+    saveButton.disabled = false;
+    saveButton.textContent = "Save Classification";
+  }
+}
+
+document.getElementById("trackedShotSaveClassification")
+  .addEventListener("click", saveTrackedShotClassification);
+
+document.getElementById("trackedShotCancelClassification")
+  .addEventListener("click", () => {
+    const editor = document.getElementById(
+      "trackedShotClassificationEditor"
+    );
+
+    editor.style.display = "none";
+    delete editor.dataset.shotId;
+  });
+
+
+
+function showTrackedClubDetails(clubName) {
+  const club = trackedClubStats.find(c => c.club === clubName);
+  const details = document.getElementById("trackedClubDetails");
+
+  if (!club) {
+    details.style.display = "none";
+    return;
+  }
+
+  selectedTrackedClub = clubName;
+  details.style.display = "block";
+
+  document.getElementById("trackedClubTitle").textContent =
+    `${club.club} — Shot Statistics`;
+
+  document.getElementById("trackedClubAverage").textContent =
+    trackedDistanceLabel(club.average_distance_metres);
+
+  document.getElementById("trackedClubLongest").textContent =
+    trackedDistanceLabel(club.longest_shot_metres);
+
+  document.getElementById("trackedClubUses").textContent =
+    club.times_used ?? 0;
+
+  
+  // Update the distance graph for the selected club
+  renderTrackedClubDistanceChart(club);
+  renderTrackedClubConsistency(club);
+
+  // Keep the existing shot history underneath
+  const history = document.getElementById("trackedClubHistory");
+  const shots = Array.isArray(club.history) ? club.history : [];
+
+
+  if (!shots.length) {
+    history.textContent = "No recorded shots for this club.";
+    return;
+  }
+
+  
+history.innerHTML = shots.map(shot => {
+  const date = parseDateMaybe(shot.date);
+  const dateText = date ? dateLabel(date) : "Unknown date";
+
+  const shotTypeLabels = {
+    full: "Full Shot",
+    chip_pitch: "Chip / Pitch",
+    punch_recovery: "Punch / Recovery",
+    gps_error: "GPS Error",
+    other: "Other"
+  };
+
+  const shotType = String(shot.shot_type || "full");
+  const typeLabel = shotTypeLabels[shotType] || "Full Shot";
+  const included = shot.include_in_average !== false;
+
+  const shotId = Number(shot.id);
+  const canEdit = Number.isSafeInteger(shotId) && shotId > 0;
+
+  return `
+    <div
+      class="row"
+      style="
+        width:100%;
+        border-left:0;
+        border-right:0;
+        border-bottom:0;
+        border-radius:0;
+      "
+    >
+      <span class="left">
+        <span style="font-weight:900;">
+          ${escapeHtml(dateText)}
+        </span>
+
+        <span class="mini">
+          Hole ${escapeHtml(shot.hole_number ?? "—")}
+        </span>
+
+        <span class="mini">
+          ${escapeHtml(typeLabel)}
+          ${included ? "• Included in average" : "• Excluded from average"}
+        </span>
+      </span>
+
+      <span class="right">
+        ${escapeHtml(trackedDistanceLabel(shot.distance_metres))}
+
+        <span
+          style="
+            display:flex;
+            flex-direction:column;
+            gap:6px;
+            margin-top:8px;
+          "
+        >
+          ${canEdit ? `
+            <button
+              type="button"
+              class="btn"
+              data-classify-shot-id="${shotId}"
+            >
+              Edit Shot
+            </button>
+          ` : ""}
+
+          ${
+            Number(shot.round_id) > 0 &&
+            Number.isInteger(Number(shot.hole_number)) &&
+            Number(shot.hole_number) >= 1 &&
+            Number(shot.hole_number) <= 18
+              ? `
+                <a
+                  class="btn"
+                  href="/my-rounds.html?roundId=${encodeURIComponent(shot.round_id)}&hole=${encodeURIComponent(shot.hole_number)}&shotId=${encodeURIComponent(shotId)}"
+                >
+                  View on Hole Map
+                </a>
+              `
+              : ""
+          }
+        </span>
+      </span>
+    </div>
+  `;
+}).join("");
+
+history.querySelectorAll("[data-classify-shot-id]").forEach(button => {
+  button.addEventListener("click", () => {
+    const shotId = Number(button.dataset.classifyShotId);
+
+    const selectedShot = shots.find(
+      shot => Number(shot.id) === shotId
+    );
+
+    if (!selectedShot) return;
+
+    openTrackedShotClassification(selectedShot);
+  });
+});
+
+}
+async function loadTrackedClubStats() {
+  const body = document.getElementById("trackedClubsBody");
+
+  body.innerHTML = `
+    <tr>
+      <td colspan="3" class="muted">
+        Loading tracked shot statistics...
+      </td>
+    </tr>
+  `;
+
+  try {
+    const data = await api("/api/rounds/stats/club-shots", {
+      method: "GET"
+    });
+
+    if (!data?.ok) {
+      throw new Error(data?.error || "Unable to load club statistics");
+    }
+
+    
+trackedClubStats = Array.isArray(data.clubs)
+  ? [...data.clubs].sort((a, b) => {
+      const avgA = Number(a.average_distance_metres);
+      const avgB = Number(b.average_distance_metres);
+
+      const distanceA = Number.isFinite(avgA) && a.average_distance_metres != null
+        ? avgA : -1;
+
+      const distanceB = Number.isFinite(avgB) && b.average_distance_metres != null
+        ? avgB : -1;
+
+      return distanceB - distanceA;
+    })
+  : [];
+
+
+    document.getElementById("trackedTotalShots").textContent =
+      data.total_tracked_shots ?? 0;
+
+    document.getElementById("trackedClubsUsed").textContent =
+      data.clubs_used ?? 0;
+
+    document.getElementById("trackedLongestShot").textContent =
+      trackedDistanceLabel(data.longest_shot_metres);
+
+    if (!trackedClubStats.length) {
+      body.innerHTML = `
+        <tr>
+          <td colspan="3" class="muted">
+            No clubs recorded yet. Start tracking shots during a round
+            and select your clubs to build your statistics.
+          </td>
+        </tr>
+      `;
+
+      document.getElementById("trackedClubDetails").style.display = "none";
+      return;
+    }
+
+    body.innerHTML = trackedClubStats.map((club, index) => `
+      <tr>
+        <td>
+          <button
+            type="button"
+            class="btn"
+            data-tracked-club-index="${index}"
+            style="padding:7px 12px;min-height:36px;"
+          >
+            ${escapeHtml(club.club)}
+          </button>
+        </td>
+        <td class="nowrap">
+          ${escapeHtml(trackedDistanceLabel(club.average_distance_metres))}
+        </td>
+        <td class="nowrap">
+          ${escapeHtml(club.times_used ?? 0)}
+        </td>
+      </tr>
+    `).join("");
+
+    body.querySelectorAll("[data-tracked-club-index]").forEach(button => {
+      button.addEventListener("click", () => {
+        const index = Number(button.dataset.trackedClubIndex);
+        const club = trackedClubStats[index];
+
+        if (club) {
+          showTrackedClubDetails(club.club);
+        }
+      });
+    });
+
+    if (selectedTrackedClub) {
+      showTrackedClubDetails(selectedTrackedClub);
+    }
+
+  } catch (error) {
+    console.error("Tracked club statistics failed:", error);
+
+    body.innerHTML = `
+      <tr>
+        <td colspan="3" class="muted">
+          Unable to load club statistics. Please try refreshing.
+        </td>
+      </tr>
+    `;
+  }
+}
+
+
+    // =========================================
+// MY STATS MAIN TAB NAVIGATION
+// =========================================
+
+function switchMyStatsTab(tab) {
+
+  const roundTab =
+    document.getElementById("roundStatsTab");
+
+  const trackedTab =
+    document.getElementById("trackedShotsTab");
+
+  const roundSection =
+    document.getElementById("roundStatsSection");
+
+  const trackedSection =
+    document.getElementById("trackedShotsSection");
+
+  const showTracked = tab === "tracked";
+
+  roundSection.style.display =
+    showTracked ? "none" : "block";
+
+  trackedSection.style.display =
+    showTracked ? "block" : "none";
+
+  roundTab.classList.toggle("active", !showTracked);
+  trackedTab.classList.toggle("active", showTracked);
+
+  roundTab.setAttribute(
+    "aria-selected",
+    String(!showTracked)
+  );
+
+  trackedTab.setAttribute(
+    "aria-selected",
+    String(showTracked)
+  );
+
+}
+
+document.getElementById("roundStatsTab")
+  .addEventListener("click", () => {
+    switchMyStatsTab("round");
+  });
+
+document.getElementById("trackedShotsTab")
+  .addEventListener("click", async () => {
+    switchMyStatsTab("tracked");
+    await loadTrackedClubStats();
+  });
+
+
+// ---------- Render ----------
+let ALL = [];
     let currentRange = "last5";
     let customStartDate = "";
 let customEndDate = "";
@@ -1999,11 +3044,17 @@ document.getElementById("clearCustomRangeBtn").addEventListener("click", () => {
   applyRange();
 });
 
-    document.getElementById("refreshBtn").addEventListener("click", refresh);
-
-    /* ✅✅✅ ONLY CHANGE (needed): initial refresh is async ✅✅✅ */
-    refresh();
-    /* ✅✅✅ END ONLY CHANGE ✅✅✅ */
+    document.getElementById("refreshBtn").addEventListener("click", async () => {
+  await refresh();
+  await loadTrackedClubStats();
+});
+  
+    /* Load round statistics and tracked club statistics */
+(async function initialiseMyStats() {
+  await refresh();
+  await loadTrackedClubStats();
+})();
+  
   </script>
 
   <!-- ✅ close the #app wrapper -->
