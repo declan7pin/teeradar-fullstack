@@ -4402,10 +4402,38 @@ function buildTeeRadarLiveActivityPayload() {
 
   const par = Number(currentHole?.par);
 
-  const viewerPlayerIndex = Math.max(
-    0,
-    (Number(currentRound.player_number) || 1) - 1
-  );
+  // Identify the logged-in golfer's player position.
+const tokenPayload = decodeJwtPayload(getToken()) || {};
+
+const loggedInUserId = Number(
+  tokenPayload.id ??
+  tokenPayload.userId ??
+  tokenPayload.user_id ??
+  tokenPayload.sub
+);
+
+let playerUserIds = currentRound?.player_user_ids || [];
+
+if (typeof playerUserIds === "string") {
+  try {
+    playerUserIds = JSON.parse(playerUserIds);
+  } catch (_) {
+    playerUserIds = [];
+  }
+}
+
+const matchedPlayerIndex = Array.isArray(playerUserIds)
+  ? playerUserIds.findIndex(
+      id => Number(id) === loggedInUserId
+    )
+  : -1;
+
+const viewerPlayerIndex = matchedPlayerIndex >= 0
+  ? matchedPlayerIndex
+  : Math.max(
+      0,
+      (Number(currentRound.player_number) || 1) - 1
+    );
 
   const rawHoleScore = currentHole
     ? getHolePlayerValue(
@@ -4912,10 +4940,88 @@ if (command.type === "change_hole") {
       }
     );
 
+        // Existing Watch command listener is registered.
     teeRadarWatchListenerRegistered = true;
 
     console.log(
       "⌚ Apple Watch command listener registered"
+    );
+
+    // ========================================================
+    // NATIVE WATCH SCORE CONFIRMATIONS
+    // ========================================================
+
+    await Watch.addListener(
+      "nativeScoreSaved",
+      async (confirmation) => {
+
+        const roundId = String(
+          confirmation?.roundId || ""
+        );
+
+        if (
+          !isLoggedIn() ||
+          !currentRound ||
+          String(currentRoundId) !== roundId ||
+          confirmation?.result?.ok !== true
+        ) {
+          return;
+        }
+
+        console.log(
+          "⌚ Native Watch score confirmed:",
+          confirmation
+        );
+
+        // Invalidate any older live score polling response.
+        premiumScoreEditVersion++;
+
+        // If the iPhone is locked, allow the existing
+        // visibility and live polling system to refresh
+        // the scorecard when the app becomes active.
+        if (
+          document.visibilityState !== "visible" ||
+          premiumScoreEditBusy ||
+          liveScoreSyncBusy
+        ) {
+          return;
+        }
+
+        try {
+
+          // Retrieve the latest authoritative scorecard.
+          // The backend has already saved the score.
+          // Do not submit another PUT request.
+          await syncCurrentRoundLive();
+
+          if (
+            !currentRound ||
+            String(currentRoundId) !== roundId ||
+            premiumScoreEditBusy ||
+            document.visibilityState !== "visible"
+          ) {
+            return;
+          }
+
+          // Synchronise the updated running score.
+          await syncTeeRadarLiveActivity();
+
+          console.log(
+            "✅ Native Watch score synchronised"
+          );
+
+        } catch (error) {
+
+          console.error(
+            "⚠️ Native Watch score refresh failed:",
+            error
+          );
+        }
+      }
+    );
+
+    console.log(
+      "⌚ Native Watch score confirmation listener registered"
     );
 
   } catch (error) {
@@ -4931,6 +5037,7 @@ if (command.type === "change_hole") {
 let teeRadarLastWatchPayloadKey = "";
 let teeRadarLastWatchSentAt = 0;
 let teeRadarWatchSendInProgress = false;
+    
 async function syncTeeRadarLiveActivity() {
   if (!teeRadarIsNativeApp()) return;
 
@@ -4961,10 +5068,39 @@ async function syncTeeRadarLiveActivity() {
     backDistance: payload.backDistance,
     holeScore: payload.holeScore,
     totalScoreToPar: payload.totalScoreToPar,
-    playerNumber: Math.max(
-      1,
-      Number(currentRound?.player_number) || 1
-    )
+    playerNumber: (() => {
+  const tokenPayload = decodeJwtPayload(getToken()) || {};
+
+  const loggedInUserId = Number(
+    tokenPayload.id ??
+    tokenPayload.userId ??
+    tokenPayload.user_id ??
+    tokenPayload.sub
+  );
+
+  let playerUserIds = currentRound?.player_user_ids || [];
+
+  if (typeof playerUserIds === "string") {
+    try {
+      playerUserIds = JSON.parse(playerUserIds);
+    } catch (_) {
+      playerUserIds = [];
+    }
+  }
+
+  const playerIndex = Array.isArray(playerUserIds)
+    ? playerUserIds.findIndex(
+        id => Number(id) === loggedInUserId
+      )
+    : -1;
+
+  return playerIndex >= 0
+    ? playerIndex + 1
+    : Math.max(
+        1,
+        Number(currentRound?.player_number) || 1
+      );
+})()
   };
 
   // Identify important changes independently of GPS distances.
@@ -4993,10 +5129,32 @@ async function syncTeeRadarLiveActivity() {
     teeRadarWatchSendInProgress = true;
 
     try {
-      await Watch.sendRound(watchData);
+  // Provide native Swift with the current authenticated session.
+  // The token is stored securely in the iOS Keychain.
+  try {
+    const token = getToken();
 
-      teeRadarLastWatchPayloadKey = watchKey;
-      teeRadarLastWatchSentAt = Date.now();
+    if (
+      token &&
+      typeof Watch.setAuthToken === "function"
+    ) {
+      await Watch.setAuthToken({ token });
+    } else if (
+      !token &&
+      typeof Watch.clearAuthToken === "function"
+    ) {
+      await Watch.clearAuthToken();
+    }
+  } catch (authError) {
+    console.warn(
+      "⚠️ Native Watch authentication sync failed"
+    );
+  }
+
+  await Watch.sendRound(watchData);
+
+  teeRadarLastWatchPayloadKey = watchKey;
+  teeRadarLastWatchSentAt = Date.now();
 
       console.log(
         "⌚ TeeRadar Apple Watch update sent",
@@ -5555,7 +5713,11 @@ let liveScoreSyncBusy = false;
  *
  * Live polling must not redraw the controls during this.
  */
-let premiumScoreEditBusy = false;
+let premiumScoreEditBusy = 0;
+let premiumScoreEditVersion = 0;
+
+// Retain failed score submissions for retry.
+const premiumFailedScoreSaves = new Map();
 
 /*
  * True only while we are initially opening/resuming
@@ -15009,6 +15171,21 @@ function applyLiveScoreDataToTable(freshRound) {
         scoreBody.querySelector(
           `input[data-field="putts"][data-hole="${holeNumber}"][data-player="${playerNumber}"]`
         );
+      if (holeNumber === 1 && playerNumber === 2) {
+  console.log("🔍 LIVE SCORE TABLE CHECK", {
+    holeNumber,
+    playerNumber,
+    playersCount,
+    strokes,
+    putts,
+    strokesInputFound: !!strokesInput,
+    puttsInputFound: !!puttsInput,
+    currentStrokes: strokesInput?.value,
+    currentPutts: puttsInput?.value,
+    strokesInputActive: document.activeElement === strokesInput,
+    puttsInputActive: document.activeElement === puttsInput
+  });
+}
 
       /*
        * Do NOT overwrite an input the golfer is actively
@@ -15081,6 +15258,13 @@ async function syncCurrentRoundLive() {
 
   liveScoreSyncBusy = true;
 
+const scoreEditVersionAtStart =
+  premiumScoreEditVersion;
+console.log("🔄 LIVE SCORE SYNC RUNNING", {
+  roundId: currentRoundId,
+  time: new Date().toISOString()
+});
+  
   try {
     const roundIdAtStart =
       String(currentRoundId);
@@ -15103,12 +15287,15 @@ async function syncCurrentRoundLive() {
      * If that happened, this response may contain the OLD
      * score and must not overwrite the golfer's new local edit.
      */
-    if (premiumScoreEditBusy) {
-      console.log(
-        "⏭️ Ignoring stale live-sync response during score edit"
-      );
-      return;
-    }
+    if (
+  premiumScoreEditBusy ||
+  premiumScoreEditVersion !== scoreEditVersionAtStart
+) {
+  console.log(
+    "⏭️ Ignoring stale live-sync response during score edit"
+  );
+  return;
+}
 
     /*
      * User may have opened another round while the
@@ -15134,6 +15321,18 @@ async function syncCurrentRoundLive() {
       Array.isArray(freshHoles)
         ? freshHoles
         : [];
+    console.log(
+  "📥 LIVE SCORE DATA RECEIVED",
+  {
+    roundId: roundIdAtStart,
+    players: freshRound.player_user_ids,
+    holes: freshRound.holesData.map(h => ({
+      hole: h.hole_number,
+      strokes: h.strokes_by_player,
+      putts: h.putts_by_player
+    }))
+  }
+);
 
     /*
      * Preserve the CURRENT viewed hole/player.
@@ -15177,21 +15376,68 @@ async function syncCurrentRoundLive() {
     premiumShowingTable =
       showingTable;
 
-    /*
-     * Refresh only the currently visible premium UI.
-     * This does NOT move holes.
-     */
+ /*
+ * Refresh the existing Hole Score controls using
+ * the latest synchronised scorecard values.
+ *
+ * Do not rebuild the controls or refresh GPS.
+ */
+if (!premiumScoreEditBusy) {
+
+  const holeNumber = premiumHoleIndex + 1;
+  const playerNumber = premiumPlayerIndex + 1;
+
+  const hole = freshRound.holesData.find(
+    h => Number(h.hole_number) === holeNumber
+  );
+
+  if (hole) {
+
+    const key = String(playerNumber);
+
+    const strokes =
+      hole.strokes_by_player?.[key];
+
+    const putts =
+      hole.putts_by_player?.[key];
+
+    const strokesWheel =
+      premScoreBtns?.querySelector("select");
+
+    const puttsWheel =
+      premPuttBtns?.querySelector("select");
+
+    const strokesSaveKey =
+      `${currentRoundId}:${holeNumber}:${playerNumber}:strokes`;
+
+    const puttsSaveKey =
+      `${currentRoundId}:${holeNumber}:${playerNumber}:putts`;
+
     if (
-      premiumWrap &&
-      premiumWrap.style.display !== "none"
+      strokesWheel &&
+      !premiumFailedScoreSaves.has(strokesSaveKey) &&
+      strokes !== null &&
+      strokes !== undefined &&
+      Number.isInteger(Number(strokes)) &&
+      Number(strokes) >= 1
     ) {
-      renderPremiumForHole(
-        currentRound,
-        currentPremiumPars,
-        currentPremiumDistances,
-        currentPremiumTeeName
-      );
+      strokesWheel.value =
+        String(Math.min(Number(strokes), 11));
     }
+
+    if (
+      puttsWheel &&
+      !premiumFailedScoreSaves.has(puttsSaveKey) &&
+      putts !== null &&
+      putts !== undefined &&
+      Number.isInteger(Number(putts)) &&
+      Number(putts) >= 0 &&
+      Number(putts) <= 10
+    ) {
+      puttsWheel.value = String(putts);
+    }
+  }
+}
 
   } catch (error) {
     /*
@@ -15212,21 +15458,23 @@ async function syncCurrentRoundLive() {
 // ✅ Start / stop live shared score polling
 // ---------------------------------------------------------
 function startLiveScoreSync() {
-  /*
-   * TEMP TEST:
-   *
-   * Completely disable live polling.
-   *
-   * We have now proven that something outside the
-   * Strokes / Putts change handlers is rebuilding
-   * the premium controls.
-   *
-   * Do NOT start the 2-second timer during this test.
-   */
-  stopLiveScoreSync();
+  // Prevent duplicate polling timers.
+  if (liveScoreSyncTimer) {
+    return;
+  }
+
+  if (!isLoggedIn() || !currentRoundId) {
+    return;
+  }
+
+  // Refresh shared scores every 2 seconds.
+  liveScoreSyncTimer = setInterval(
+    syncCurrentRoundLive,
+    2000
+  );
 
   console.log(
-    "🛑 Live score polling temporarily disabled"
+    "✅ Live shared score polling enabled"
   );
 }
 function stopLiveScoreSync() {
@@ -15365,13 +15613,42 @@ if (playHolePar) {
   playHolePar.textContent =
     Number.isFinite(basePar) ? String(basePar) : "—";
 }
-
 if (playRoundScore) {
   const rows = readTableHoles();
 
+  // Identify the golfer logged into this phone.
+  const tokenPayload = decodeJwtPayload(getToken()) || {};
+
+  const loggedInUserId = Number(
+    tokenPayload.id ??
+    tokenPayload.userId ??
+    tokenPayload.user_id ??
+    tokenPayload.sub
+  );
+
+  let playerUserIds = round?.player_user_ids || [];
+
+  if (typeof playerUserIds === "string") {
+    try {
+      playerUserIds = JSON.parse(playerUserIds);
+    } catch (_) {
+      playerUserIds = [];
+    }
+  }
+
+  const matchedPlayerIndex = Array.isArray(playerUserIds)
+    ? playerUserIds.findIndex(
+        id => Number(id) === loggedInUserId
+      )
+    : -1;
+
+  const gpsPlayerIndex = matchedPlayerIndex >= 0
+    ? matchedPlayerIndex
+    : premiumPlayerIndex;
+
   const totals = calcTotalsForPlayer(
     rows,
-    premiumPlayerIndex
+    gpsPlayerIndex
   );
 
   const toPar = totals.toPar;
@@ -15544,10 +15821,14 @@ if (premScoreBtns) {
     const v =
       Number(sel.value);
 
-    const playerNumber =
-      premiumPlayerIndex + 1;
+   const playerNumber =
+  premiumPlayerIndex + 1;
 
-    premiumScoreEditBusy = true;
+const scoreSaveKey =
+  `${currentRoundId}:${holeNum}:${playerNumber}:strokes`;
+
+premiumScoreEditBusy += 1;
+premiumScoreEditVersion += 1;
 
     try {
       /*
@@ -15569,13 +15850,31 @@ if (premScoreBtns) {
       /*
        * Save ONLY this player on this hole.
        */
-      await savePremiumPlayerScore(
-  holeNum,
-  playerNumber,
-  {
-    strokes: v
-  }
-);
+      try {
+  await savePremiumPlayerScore(
+    holeNum,
+    playerNumber,
+    {
+      strokes: v
+    }
+  );
+
+  premiumFailedScoreSaves.delete(scoreSaveKey);
+
+} catch (saveError) {
+  premiumFailedScoreSaves.set(
+    scoreSaveKey,
+    {
+      roundId: currentRoundId,
+      holeNumber: holeNum,
+      playerNumber,
+      field: "strokes",
+      value: v
+    }
+  );
+
+  throw saveError;
+}
 
       /*
        * Keep this phone's in-memory copy current.
@@ -15648,7 +15947,10 @@ if (premScoreBtns) {
       );
 
     } finally {
-      premiumScoreEditBusy = false;
+      premiumScoreEditBusy = Math.max(
+  0,
+  premiumScoreEditBusy - 1
+);
     }
   }
 );
@@ -15770,9 +16072,13 @@ if (premPuttBtns) {
         : Number(raw);
 
     const playerNumber =
-      premiumPlayerIndex + 1;
+  premiumPlayerIndex + 1;
 
-    premiumScoreEditBusy = true;
+const scoreSaveKey =
+  `${currentRoundId}:${holeNum}:${playerNumber}:putts`;
+
+premiumScoreEditBusy += 1;
+premiumScoreEditVersion += 1;
 
     try {
       /*
@@ -15794,13 +16100,31 @@ if (premPuttBtns) {
       /*
        * Save ONLY this player on this hole.
        */
-            await savePremiumPlayerScore(
-        holeNum,
-        playerNumber,
-        {
-          putts: v
-        }
-      );
+           try {
+  await savePremiumPlayerScore(
+    holeNum,
+    playerNumber,
+    {
+      putts: v
+    }
+  );
+
+  premiumFailedScoreSaves.delete(scoreSaveKey);
+
+} catch (saveError) {
+  premiumFailedScoreSaves.set(
+    scoreSaveKey,
+    {
+      roundId: currentRoundId,
+      holeNumber: holeNum,
+      playerNumber,
+      field: "putts",
+      value: v
+    }
+  );
+
+  throw saveError;
+}
 
       // ---------------------------------------------------------
       // TeeRadar — Automatically calculate strokes
@@ -15988,7 +16312,10 @@ const loggedInUserId = Number(
       );
 
     } finally {
-      premiumScoreEditBusy = false;
+      premiumScoreEditBusy = Math.max(
+  0,
+  premiumScoreEditBusy - 1
+);
     }
   }
 );
@@ -16152,6 +16479,124 @@ premiumShowingTable = false;
 
     const pc =
       getPlayersCountFromRound(round);
+/*
+ * Save a default stroke count only when the
+ * player has no existing saved stroke count.
+ *
+ * Never resubmit unchanged putts or overwrite
+ * an existing score from another device.
+ */
+if (isLoggedIn()) {
+  const playerNumber = premiumPlayerIndex + 1;
+  const holeNumber = premiumHoleIndex + 1;
+
+  const strokesWheel =
+    premScoreBtns?.querySelector("select");
+
+  const strokesRaw = strokesWheel?.value ?? "";
+
+  let playerUserIds =
+    currentRound?.player_user_ids || [];
+
+  if (typeof playerUserIds === "string") {
+    try {
+      playerUserIds = JSON.parse(playerUserIds);
+    } catch (_) {
+      playerUserIds = [];
+    }
+  }
+
+  const isOwnPlayer =
+    premiumPlayerIndex ===
+    getLoggedInRoundPlayerIndex(currentRound);
+
+  const isUnlinkedPlayer =
+    !Number(playerUserIds[premiumPlayerIndex]);
+
+  premiumScoreEditBusy += 1;
+premiumScoreEditVersion += 1;
+premNextBtn.disabled = true;
+
+try {
+  // Retry any failed manual score submissions
+  // before allowing the golfer to continue.
+  await retryPremiumFailedScoreSaves();
+
+  if (
+    (isOwnPlayer || isUnlinkedPlayer) &&
+      strokesRaw !== "" &&
+      Number.isInteger(Number(strokesRaw)) &&
+      Number(strokesRaw) > 0
+    ) {
+      const result = await savePremiumPlayerScore(
+  holeNumber,
+  playerNumber,
+  {
+    strokes: Number(strokesRaw),
+    strokes_if_missing: true
+  }
+);
+
+const savedHole = result?.hole;
+
+if (!savedHole) {
+  throw new Error("Saved hole was not returned.");
+}
+
+const savedStrokes = getHolePlayerValue(
+  savedHole,
+  "strokes",
+  playerNumber - 1
+);
+
+if (
+  savedStrokes !== null &&
+  Number.isFinite(savedStrokes)
+) {
+  setHoleValueInTable(
+    holeNumber,
+    "strokes",
+    playerNumber,
+    savedStrokes
+  );
+}
+
+if (
+  currentRound &&
+  Array.isArray(currentRound.holesData)
+) {
+  const index = currentRound.holesData.findIndex(
+    row => Number(row?.hole_number) === holeNumber
+  );
+
+  if (index >= 0) {
+    currentRound.holesData[index] = savedHole;
+  } else {
+    currentRound.holesData.push(savedHole);
+  }
+}
+
+updateTotalsFromTable();
+    }
+  } catch (error) {
+    console.error("Default score save failed:", error);
+
+    setToast(
+      rightToast,
+      "Could not save score. Please try again.",
+      false
+    );
+
+    return;
+  } finally {
+    premiumScoreEditBusy = Math.max(
+      0,
+      premiumScoreEditBusy - 1
+    );
+
+    premNextBtn.disabled = false;
+  }
+}
 
     /*
      * If there are multiple players, move through each
@@ -16189,12 +16634,16 @@ premiumShowingTable = false;
       try {
         await playScoreHaptic("medium");
 
-        await saveCurrentHoleCollaboratively(
-  premiumHoleIndex + 1,
-  {
-    silent: true
-  }
-);
+       // Guest rounds still require the existing local save.
+// Logged-in players are saved individually before navigation.
+if (!isLoggedIn()) {
+  await saveCurrentHoleCollaboratively(
+    premiumHoleIndex + 1,
+    {
+      silent: true
+    }
+  );
+}
 
 await loadRound(
   currentRoundId
@@ -16235,12 +16684,16 @@ premNextBtn.textContent = "Round saved";
     premNextBtn.textContent = "Saving…";
 
     try {
-      await saveCurrentHoleCollaboratively(
-  premiumHoleIndex + 1,
-  {
-    silent: true
-  }
-);
+     // Guest rounds still require the existing local save.
+// Logged-in players are saved individually before navigation.
+if (!isLoggedIn()) {
+  await saveCurrentHoleCollaboratively(
+    premiumHoleIndex + 1,
+    {
+      silent: true
+    }
+  );
+}
 
       await playScoreHaptic("light");
 
@@ -16318,6 +16771,45 @@ function formatToParOnly(v){
   if (n === 0) return "E";
   return n > 0 ? `+${n}` : `${n}`;
 }
+    // Identify the player belonging to the logged-in account.
+function getLoggedInRoundPlayerIndex(round = currentRound) {
+  const tokenPayload = decodeJwtPayload(getToken()) || {};
+
+  const loggedInUserId = Number(
+    tokenPayload.id ??
+    tokenPayload.userId ??
+    tokenPayload.user_id ??
+    tokenPayload.sub
+  );
+
+  let playerUserIds = round?.player_user_ids || [];
+
+  if (typeof playerUserIds === "string") {
+    try {
+      playerUserIds = JSON.parse(playerUserIds);
+    } catch (_) {
+      playerUserIds = [];
+    }
+  }
+
+  const matchedPlayerIndex =
+    Array.isArray(playerUserIds) &&
+    Number.isInteger(loggedInUserId) &&
+    loggedInUserId > 0
+      ? playerUserIds.findIndex(
+          id => Number(id) === loggedInUserId
+        )
+      : -1;
+
+  if (matchedPlayerIndex >= 0) {
+    return matchedPlayerIndex;
+  }
+
+  return Math.max(
+    0,
+    (Number(round?.player_number) || 1) - 1
+  );
+}
 
 function renderLiveScoreHero(
   savedMode = false
@@ -16347,16 +16839,11 @@ function renderLiveScoreHero(
    * P3 -> 3
    * P4 -> 4
    */
-  const viewerPlayerNumber =
-    Math.max(
-      1,
-      Number(
-        currentRound?.player_number
-      ) || 1
-    );
-
   const viewerPlayerIndex =
-    viewerPlayerNumber - 1;
+  getLoggedInRoundPlayerIndex(currentRound);
+
+const viewerPlayerNumber =
+  viewerPlayerIndex + 1;
 
   /*
    * Show THIS golfer's score,
@@ -16741,7 +17228,87 @@ for (let i=1; i<=holesCount; i++){
 }
 
 scoreBody.querySelectorAll("input").forEach((inp) => {
+
   inp.addEventListener("input", () => updateTotalsFromTable());
+
+  const field = inp.dataset.field;
+
+  if (field !== "strokes" && field !== "putts") {
+    return;
+  }
+
+  let saveQueue = Promise.resolve();
+
+  inp.addEventListener("input", () => {
+
+    if (!isLoggedIn() || !currentRoundId) {
+      return;
+    }
+
+    const holeNumber = Number(inp.dataset.hole);
+    const playerNumber = Number(inp.dataset.player);
+    const rawValue = inp.value.trim();
+
+    if (rawValue === "") {
+      return;
+    }
+
+    const value = Number(rawValue);
+
+    if (
+      !Number.isInteger(value) ||
+      value < (field === "strokes" ? 1 : 0)
+    ) {
+      return;
+    }
+
+    const roundId = currentRoundId;
+
+    premiumScoreEditVersion++;
+    premiumScoreEditBusy = true;
+
+    saveQueue = saveQueue.then(async () => {
+
+      if (currentRoundId !== roundId) {
+        return;
+      }
+
+      premiumScoreEditBusy = true;
+
+      const saveKey =
+        `${roundId}:${holeNumber}:${playerNumber}:${field}`;
+
+      try {
+
+        await savePremiumPlayerScore(
+          holeNumber,
+          playerNumber,
+          { [field]: value }
+        );
+
+        premiumFailedScoreSaves.delete(saveKey);
+
+      } catch (err) {
+
+        console.error("Scorecard save failed:", err);
+
+        setToast(
+          rightToast,
+          "Scorecard save failed. Please re-enter the score.",
+          false
+        );
+
+      } finally {
+
+        premiumScoreEditVersion++;
+        premiumScoreEditBusy = false;
+
+      }
+
+    });
+
+  });
+
 });
 
 updateTotalsFromTable();
@@ -16855,6 +17422,43 @@ if (canUsePremium) {
       return rows;
     }
 
+    async function retryPremiumFailedScoreSaves() {
+  if (!isLoggedIn() || !currentRoundId) {
+    return;
+  }
+
+  const roundId = String(currentRoundId);
+
+  for (const [key, pending] of premiumFailedScoreSaves) {
+    if (String(pending.roundId) !== roundId) {
+      continue;
+    }
+
+    if (String(currentRoundId) !== roundId) {
+      throw new Error("Round changed during score save.");
+    }
+
+    await savePremiumPlayerScore(
+      pending.holeNumber,
+      pending.playerNumber,
+      {
+        [pending.field]: pending.value
+      }
+    );
+
+    premiumFailedScoreSaves.delete(key);
+
+    setHoleValueInTable(
+      pending.holeNumber,
+      pending.field,
+      pending.playerNumber,
+      pending.value
+    );
+  }
+
+  updateTotalsFromTable();
+}
+
     // -------------------------------------------------
 // ✅ Save ONE player's score on ONE hole immediately
 //
@@ -16935,8 +17539,12 @@ async function savePremiumPlayerScore(
   };
 
   const payload = {
-    player_number: playerNum
-  };
+  player_number: playerNum
+};
+
+if (overrides.strokes_if_missing === true) {
+  payload.strokes_if_missing = true;
+}
 
   if (hasStrokes) {
     payload.strokes = normaliseScore(
@@ -17077,6 +17685,27 @@ async function saveCurrentHoleCollaboratively(
         ? null
         : Number(puttsRaw);
 
+        // Do not submit empty scores over another
+    // golfer's existing saved scores.
+    const scorePayload = {
+      player_number: playerNumber
+    };
+
+    if (Number.isFinite(strokes)) {
+      scorePayload.strokes = strokes;
+    }
+
+    if (Number.isFinite(putts)) {
+      scorePayload.putts = putts;
+    }
+
+    if (
+      !Number.isFinite(strokes) &&
+      !Number.isFinite(putts)
+    ) {
+      continue;
+    }
+
     await api(
       `/api/rounds/${encodeURIComponent(
         currentRoundId
@@ -17086,19 +17715,8 @@ async function saveCurrentHoleCollaboratively(
       {
         method: "PUT",
 
-        body: JSON.stringify({
-          player_number:
-            playerNumber,
-
-          strokes:
-            Number.isFinite(strokes)
-              ? strokes
-              : null,
-
-          putts:
-            Number.isFinite(putts)
-              ? putts
-              : null,
+                body: JSON.stringify({
+          ...scorePayload,
 
           par:
             Number.isFinite(
@@ -17176,16 +17794,8 @@ async function saveCurrentHoleCollaboratively(
    *
    * Normal/older rounds fall back to Player 1.
    */
-  const viewerPlayerNumber =
-    Math.max(
-      1,
-      Number(
-        currentRound?.player_number
-      ) || 1
-    );
-
   const viewerPlayerIndex =
-    viewerPlayerNumber - 1;
+  getLoggedInRoundPlayerIndex(currentRound);
 
   for (
     let pi = 0;
@@ -17242,9 +17852,19 @@ async function saveCurrentHoleCollaboratively(
       currentRoundId
     ) {
       setCachedRoundScore(
-        currentRoundId,
-        totals
-      );
+  currentRoundId,
+  totals
+);
+
+// Update the GPS Round Score without rebuilding
+// the scoring controls or refreshing the GPS map.
+const playRoundScore =
+  document.getElementById("playRoundScore");
+
+if (playRoundScore) {
+  playRoundScore.textContent =
+    formatToParOnly(totals.toPar);
+}
     }
 
     const toParLabel =
@@ -18261,11 +18881,13 @@ if (roundModeExitBtn) {
     shouldAutoOpenCurrentHole =
     !hasRequestedHole;
 
-  await renderScorecard(
+    await renderScorecard(
     round
   );
-}
 
+  // Start live shared scorecard synchronisation.
+  startLiveScoreSync();
+}
 async function createRound(){
   const course = String(courseEl.value || "").trim();
   const state = String(stateEl.value || "WA").trim().toUpperCase();
@@ -19457,13 +20079,12 @@ function stopRoundsLiveRefresh() {
     if (
       document.visibilityState === "visible"
     ) {
-      /*
-       * Refresh rounds only.
-       *
-       * Do not touch the open scorecard when
-       * an iOS picker opens/closes.
-       */
       refreshRoundsInBackground();
+
+      // Resume live score polling if a round is open.
+      if (isLoggedIn() && currentRoundId) {
+        startLiveScoreSync();
+      }
     } else {
       stopLiveScoreSync();
     }
@@ -19501,12 +20122,44 @@ window.addEventListener(
     // -----------------------------
     // Init + events
     // -----------------------------
-    function logout(){
-      ["teeradar_jwt","teeradar_token","token","authToken","jwt","access_token"].forEach(k => localStorage.removeItem(k));
-      setToast(leftToast, "Logged out.", true);
-      renderHeaderAuthState();
-      setTimeout(() => window.location.href = "/account.html", 450);
+    async function logout() {
+  const Watch =
+    window.Capacitor?.Plugins?.TeeRadarWatch;
+
+  // Remove existing browser authentication.
+  [
+    "teeradar_jwt",
+    "teeradar_token",
+    "token",
+    "authToken",
+    "jwt",
+    "access_token"
+  ].forEach(k => localStorage.removeItem(k));
+
+  // Remove native authentication from the iOS Keychain.
+  try {
+    if (
+      Watch &&
+      typeof Watch.clearAuthToken === "function"
+    ) {
+      await Watch.clearAuthToken();
+
+      console.log("Native Watch authentication cleared");
     }
+  } catch (error) {
+    console.error("Native Watch logout failed:", error);
+    setToast(leftToast, "Native logout failed. Please restart the app.", false);
+    return;
+  }
+
+  setToast(leftToast, "Logged out.", true);
+  renderHeaderAuthState();
+
+  setTimeout(
+    () => window.location.href = "/account.html",
+    450
+  );
+}
 
     if (logoutBtn) logoutBtn.addEventListener("click", () => {
   if (!isLoggedIn()) return;
