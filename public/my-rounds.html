@@ -3595,9 +3595,17 @@ html.round-mode #gpsDistanceCard .gpsDistanceMiddle {
       View scorecard
     </button>
 
-    <button type="button" onclick="playModeMenuAction('exit')">
-      Exit round
-    </button>
+    <button
+  id="playModeSaveRoundBtn"
+  type="button"
+  onclick="playModeMenuAction('save')"
+>
+  Save round
+</button>
+
+<button type="button" onclick="playModeMenuAction('exit')">
+  Exit round
+</button>
 
     <button type="button" onclick="playModeMenuAction('delete')">
       Delete round
