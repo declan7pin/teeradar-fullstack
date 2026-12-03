@@ -1280,13 +1280,29 @@ function getCurrentUserNameOrEmail(){
   return { email, name, shortEmail: email ? email.split("@")[0].toLowerCase() : "" };
 }
 
-function getMyPlayerIndex(round){
+function getMyPlayerIndex(round) {
+  const playerNumber = Number(round?.player_number);
+
+  if (
+    Number.isInteger(playerNumber) &&
+    playerNumber >= 1
+  ) {
+    return playerNumber - 1;
+  }
+
   const me = getCurrentUserNameOrEmail();
-  const names = Array.isArray(round?.player_names) ? round.player_names : [];
+  const names = Array.isArray(round?.player_names)
+    ? round.player_names
+    : [];
 
   const idx = names.findIndex(n => {
     const x = String(n || "").trim().toLowerCase();
-    return x && (x === me.email || x === me.name || x === me.shortEmail);
+
+    return x && (
+      x === me.email ||
+      x === me.name ||
+      x === me.shortEmail
+    );
   });
 
   return idx >= 0 ? idx : 0;
