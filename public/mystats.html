@@ -1640,8 +1640,29 @@ holes = r.holesData.map((h, idx) => ({
     // ---------- Stats ----------
     function computeStats(rounds){
       const totalRounds = rounds.length;
-      const totalShots = rounds.reduce((s,r)=> s + (Number.isFinite(r.totalShots)?r.totalShots:0), 0);
-      const totalPutts = rounds.reduce((s,r)=> s + (Number.isFinite(r.totalPutts)?r.totalPutts:0), 0);
+      let totalShots = 0;
+let totalPutts = 0;
+
+for (const r of rounds) {
+  for (const h of (r.holes || [])) {
+    const shots = safeNum(h.shots);
+    const putts = safeNum(h.putts);
+
+    if (!Number.isInteger(shots) || shots <= 0) {
+      continue;
+    }
+
+    totalShots += shots;
+
+    if (
+      Number.isInteger(putts) &&
+      putts >= 0 &&
+      putts <= shots
+    ) {
+      totalPutts += putts;
+    }
+  }
+}
       const totalHoles = rounds.reduce((s, r) => {
   const playedHoles = (r.holes || []).filter(h =>
     Number.isInteger(h.shots) &&
@@ -1651,7 +1672,23 @@ holes = r.holesData.map((h, idx) => ({
   return s + playedHoles.length;
 }, 0);
 
-      const scores = rounds.map(r => r.totalScore).filter(Number.isFinite);
+      const completedRounds = rounds.filter(r => {
+  const plannedHoles = Number(r.holesCount || 0);
+
+  const playedHoles = (r.holes || []).filter(h =>
+    Number.isInteger(h.shots) &&
+    h.shots > 0
+  ).length;
+
+  return plannedHoles > 0 &&
+    playedHoles === plannedHoles;
+});
+
+const completedRoundSet = new Set(completedRounds);
+
+const scores = completedRounds
+  .map(r => r.totalScore)
+  .filter(Number.isFinite);
       const avgRound = scores.length ? (scores.reduce((a,b)=>a+b,0)/scores.length) : null;
       const bestRound = scores.length ? Math.min(...scores) : null;
       const worstRound = scores.length ? Math.max(...scores) : null;
@@ -1703,20 +1740,52 @@ holes = r.holesData.map((h, idx) => ({
         const c = r.course || "Unknown course";
         const ce = courseMap.get(c) || {course:c, rounds:0, sumScore:0, nScore:0, sumDiff:0, nDiff:0};
         ce.rounds += 1;
-        if (Number.isFinite(r.totalScore)){ ce.sumScore += r.totalScore; ce.nScore += 1; }
-        if (Number.isFinite(r.totalPar) && Number.isFinite(r.totalScore)){ ce.sumDiff += (r.totalScore - r.totalPar); ce.nDiff += 1; }
-        courseMap.set(c, ce);
+
+if (completedRoundSet.has(r)) {
+  if (Number.isFinite(r.totalScore)) {
+    ce.sumScore += r.totalScore;
+    ce.nScore += 1;
+  }
+
+  if (
+    Number.isFinite(r.totalPar) &&
+    Number.isFinite(r.totalScore)
+  ) {
+    ce.sumDiff += r.totalScore - r.totalPar;
+    ce.nDiff += 1;
+  }
+}
+
+courseMap.set(c, ce);
 
         const hs = (r.holes || []);
         const hc = Number(r.holesCount || hs.length || 0);
 
         // front/back (18)
-        if (hc >= 18){
-          const front = sumNums(hs.slice(0,9).map(x => safeNum(x.shots)));
-          const back  = sumNums(hs.slice(9,18).map(x => safeNum(x.shots)));
-          if (Number.isFinite(front)){ frontSum += front; frontN++; }
-          if (Number.isFinite(back)){ backSum += back; backN++; }
-        }
+if (hc >= 18) {
+  const frontHoles = hs.slice(0, 9);
+  const backHoles = hs.slice(9, 18);
+
+  const validScore = h =>
+    Number.isInteger(h.shots) &&
+    h.shots > 0;
+
+  if (
+    frontHoles.length === 9 &&
+    frontHoles.every(validScore)
+  ) {
+    frontSum += sumNums(frontHoles.map(h => h.shots));
+    frontN++;
+  }
+
+  if (
+    backHoles.length === 9 &&
+    backHoles.every(validScore)
+  ) {
+    backSum += sumNums(backHoles.map(h => h.shots));
+    backN++;
+  }
+}
 
         // per-round streaks + stretches
         let curGood=0, curBad=0;
@@ -1725,10 +1794,35 @@ holes = r.holesData.map((h, idx) => ({
         const diffs = [];
         for (let i=0; i<hs.length; i++){
           const h = hs[i];
-          const shots = safeNum(h.shots);
-          const putts = safeNum(h.putts);
-          const par = safeNum(h.par);
-          const holeNo = safeNum(h.hole) ?? (i+1);
+const shots = safeNum(h.shots);
+const rawPutts = safeNum(h.putts);
+const rawPar = safeNum(h.par);
+const holeNo = safeNum(h.hole) ?? (i+1);
+
+// Unplayed holes must not contribute to statistics.
+if (!Number.isInteger(shots) || shots <= 0) {
+  curGood = 0;
+  curBad = 0;
+  continue;
+}
+
+const putts =
+  Number.isInteger(rawPutts) &&
+  rawPutts >= 0 &&
+  rawPutts <= shots
+    ? rawPutts
+    : null;
+
+const par =
+  Number.isInteger(rawPar) &&
+  rawPar > 0
+    ? rawPar
+    : null;
+
+if (par === null) {
+  curGood = 0;
+  curBad = 0;
+}
 
           // putting
           if (Number.isFinite(putts)){
@@ -1862,10 +1956,32 @@ holes = r.holesData.map((h, idx) => ({
         .sort((a,b)=> b.avgDiff - a.avgDiff)
         .slice(0,5);
 
-      // totals vs par
-      const totalPar = rounds.map(r => r.totalPar).filter(Number.isFinite).reduce((a,b)=>a+b, 0);
-      const totalScore = scores.reduce((a,b)=>a+b, 0);
-      const vsPar = (totalPar > 0 && scores.length) ? (totalScore - totalPar) : null;
+      // totals vs par — played holes only
+let totalPar = 0;
+let totalScore = 0;
+let holesWithValidPar = 0;
+
+for (const r of rounds) {
+  for (const h of (r.holes || [])) {
+    const shots = safeNum(h.shots);
+    const par = safeNum(h.par);
+
+    if (
+      Number.isInteger(shots) &&
+      shots > 0 &&
+      Number.isInteger(par) &&
+      par > 0
+    ) {
+      totalScore += shots;
+      totalPar += par;
+      holesWithValidPar++;
+    }
+  }
+}
+
+const vsPar = holesWithValidPar > 0
+  ? totalScore - totalPar
+  : null;
 
       // front/back averages
       const frontAvg = frontN ? (frontSum/frontN) : null;
