@@ -416,8 +416,9 @@ router.get("/live-rounds", async (req, res) => {
           ON rh.round_id = r.id
 
         WHERE r.created_at >= NOW() - INTERVAL '10 hours'
+        AND r.finished_at IS NULL
 
-        GROUP BY
+GROUP BY
           r.id,
           r.user_id,
           r.course,
