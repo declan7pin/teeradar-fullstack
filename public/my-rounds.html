@@ -20810,6 +20810,128 @@ function jumpToPlayHole(hole) {
   focusGpsMapOnCurrentHole(true);
 }
 
+let finishingRound = false;
+
+async function saveAndFinishRound() {
+  if (!currentRound || !currentRoundId || finishingRound) {
+    return;
+  }
+
+  if (!isLoggedIn()) {
+    setToast(
+      rightToast,
+      "Please log in to finish this round.",
+      false
+    );
+    return;
+  }
+
+  if (currentRound.is_owner === false) {
+    alert("Only the round creator can finish this shared round.");
+    return;
+  }
+
+  if (premiumScoreEditBusy) {
+    alert("Please wait for your scores to finish saving.");
+    return;
+  }
+
+  const roundId = currentRoundId;
+  const saveBtn = document.getElementById("playModeSaveRoundBtn");
+
+  finishingRound = true;
+
+  if (saveBtn) saveBtn.disabled = true;
+
+  try {
+    await retryPremiumFailedScoreSaves();
+
+    if (premiumFailedScoreSaves.size > 0) {
+      throw new Error("Some scores have not saved. Please try again.");
+    }
+
+    const data = await api(
+      `/api/rounds/${roundId}`,
+      { method: "GET" }
+    );
+
+    const round = data.round;
+    const holes = Array.isArray(data.holes)
+      ? data.holes
+      : [];
+
+    const holesCount = Number(round.holes);
+    const playersCount = Math.max(
+      1,
+      Number(round.players_count) || 1
+    );
+
+    let missingScores = 0;
+
+    for (let holeNo = 1; holeNo <= holesCount; holeNo++) {
+      const hole = holes.find(
+        h => Number(h.hole_number) === holeNo
+      );
+
+      for (let player = 1; player <= playersCount; player++) {
+        const score =
+          hole?.strokes_by_player?.[String(player)] ??
+          (player === 1 ? hole?.strokes : null);
+
+        if (
+          !Number.isInteger(Number(score)) ||
+          Number(score) <= 0
+        ) {
+          missingScores++;
+        }
+      }
+    }
+
+    if (missingScores > 0) {
+      const confirmed = window.confirm(
+        "Save incomplete round?\n\n" +
+        "There are " + missingScores + " missing hole scores.\n\n" +
+        "All recorded scores and tracked shots will be retained. " +
+        "Only played holes will contribute to your statistics.\n\n" +
+        "This will finish the shared round for all players."
+      );
+
+      if (!confirmed) return;
+    }
+
+    if (currentRoundId !== roundId || premiumScoreEditBusy) {
+      throw new Error("The round has changed. Please try again.");
+    }
+
+    await api(
+      `/api/rounds/${roundId}/finish`,
+      { method: "POST" }
+    );
+
+    await exitRoundMode();
+    await safeFetchRounds();
+
+    setToast(
+      leftToast,
+      "Round saved successfully.",
+      true
+    );
+
+  } catch (error) {
+    console.error("Save round failed:", error);
+
+    alert(
+      "Could not finish round: " +
+      (error?.message || "Unknown error")
+    );
+
+  } finally {
+    finishingRound = false;
+
+    if (saveBtn) saveBtn.disabled = false;
+  }
+}    
+
 function playModeMenuAction(action) {
   togglePlayModeMenu(true);
 
@@ -20834,10 +20956,14 @@ function playModeMenuAction(action) {
       clickExisting("toggleTableBtn");
       break;
 
-    case "exit":
-      scorePanel?.classList.remove("playScoreOpen");
-      clickExisting("roundModeExitBtn");
-      break;
+    case "save":
+  saveAndFinishRound();
+  break;
+
+case "exit":
+  scorePanel?.classList.remove("playScoreOpen");
+  clickExisting("roundModeExitBtn");
+  break;
 
     case "delete":
       scorePanel?.classList.remove("playScoreOpen");
