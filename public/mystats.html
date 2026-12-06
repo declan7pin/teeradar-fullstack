@@ -1463,21 +1463,54 @@ const holes = holesArr.map((h, idx) => ({
   putts: getPlayerValue(h, "putts", myPlayerIndex)
 }));
 
-          const totalShots = sumNums(holes.map(h => h.shots));
-          const totalPutts = sumNums(holes.map(h => h.putts));
-          const totalPar = sumNums(holes.map(h => h.par));
-          const totalScore = totalShots;
+          // Only count holes with a valid recorded score.
+const playedHoles = holes.filter(h =>
+  Number.isInteger(h.shots) &&
+  h.shots > 0
+);
+
+// Do not include rounds where this player has no scores.
+if (playedHoles.length === 0) continue;
+
+const plannedHoles =
+  safeNum(round.holes) ??
+  safeNum(r.holes) ??
+  holes.length;
+
+const isCompleteRound =
+  plannedHoles > 0 &&
+  playedHoles.length === plannedHoles;
+
+const totalShots = sumNums(
+  playedHoles.map(h => h.shots)
+);
+
+const totalPutts = sumNums(
+  playedHoles.map(h =>
+    Number.isInteger(h.putts) && h.putts >= 0
+      ? h.putts
+      : null
+  )
+);
+
+const totalPar = sumNums(
+  playedHoles.map(h => h.par)
+);
+
+const totalScore = totalShots;
 
           out.push({
             id: round.id || r.id || cryptoRandomId(),
             date: parseDateMaybe(round.created_at || round.date || round.playedAt || round.at) || new Date(0),
             course: (round.course || r.course || "Unknown course").toString().trim() || "Unknown course",
             holes,
-            holesCount: safeNum(round.holes) ?? safeNum(r.holes) ?? holes.length ?? null,
-            totalShots: totalShots ?? 0,
-            totalPutts: totalPutts ?? 0,
-            totalPar: totalPar ?? null,
-            totalScore: totalScore ?? null
+holesCount: plannedHoles,
+playedHolesCount: playedHoles.length,
+isCompleteRound,
+totalShots: totalShots ?? 0,
+totalPutts: totalPutts ?? 0,
+totalPar: totalPar ?? null,
+totalScore: totalScore ?? null
           });
         }catch(e){
           // keep going if one round fails
