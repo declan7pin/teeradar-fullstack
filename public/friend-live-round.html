@@ -922,64 +922,44 @@
     }
 
     function getHoleScore(hole){
-      if (!hole) return null;
+  if (!hole) return null;
 
-      if (
-        hole.strokes !== null &&
-        typeof hole.strokes !==
-          "undefined" &&
-        Number.isFinite(
-          Number(hole.strokes)
-        )
-      ) {
-        return Number(hole.strokes);
-      }
+  const raw = hole.strokes;
 
-      const map =
-        hole.strokes_by_player;
+  if (
+    raw === null ||
+    raw === undefined ||
+    String(raw).trim() === ""
+  ) {
+    return null;
+  }
 
-      if (
-        map &&
-        typeof map === "object" &&
-        Number.isFinite(
-          Number(map["1"])
-        )
-      ) {
-        return Number(map["1"]);
-      }
+  const value = Number(raw);
 
-      return null;
-    }
+  return Number.isInteger(value) && value > 0
+    ? value
+    : null;
+}
 
-    function getHolePutts(hole){
-      if (!hole) return null;
+function getHolePutts(hole){
+  if (!hole) return null;
 
-      if (
-        hole.putts !== null &&
-        typeof hole.putts !==
-          "undefined" &&
-        Number.isFinite(
-          Number(hole.putts)
-        )
-      ) {
-        return Number(hole.putts);
-      }
+  const raw = hole.putts;
 
-      const map =
-        hole.putts_by_player;
+  if (
+    raw === null ||
+    raw === undefined ||
+    String(raw).trim() === ""
+  ) {
+    return null;
+  }
 
-      if (
-        map &&
-        typeof map === "object" &&
-        Number.isFinite(
-          Number(map["1"])
-        )
-      ) {
-        return Number(map["1"]);
-      }
+  const value = Number(raw);
 
-      return null;
-    }
+  return Number.isInteger(value) && value >= 0
+    ? value
+    : null;
+}
 
     function calculateProgress(
       round,
