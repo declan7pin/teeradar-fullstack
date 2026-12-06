@@ -2069,13 +2069,28 @@ const vsPar = holesWithValidPar > 0
       return `<div>` + rounds.slice(0,5).map(r => {
         const score = Number.isFinite(r.totalScore) ? r.totalScore : "—";
         const putts = Number.isFinite(r.totalPutts) ? r.totalPutts : "—";
-        const hc = Number(r.holesCount || (r.holes ? r.holes.length : 0) || 0);
-        const label = hc >= 18 ? "18" : (hc > 0 ? String(hc) : "—");
+        const hc = Number(
+  r.holesCount ||
+  (r.holes ? r.holes.length : 0) ||
+  0
+);
+
+const playedHoles = (r.holes || []).filter(h =>
+  Number.isInteger(h.shots) &&
+  h.shots > 0
+).length;
+
+const label = playedHoles < hc
+  ? `${playedHoles}/${hc}`
+  : String(hc);
         return `
           <div class="row">
             <div class="left">
               <div style="font-weight:900">${escapeHtml(r.course)}</div>
-              <div class="mini">${dateLabel(r.date)} • ${label} holes</div>
+              <div class="mini">
+  ${dateLabel(r.date)} • ${label} holes
+  ${playedHoles < hc ? " • Incomplete" : ""}
+</div>
             </div>
             <div class="right" style="text-align:right">
               <div>${score}</div>
