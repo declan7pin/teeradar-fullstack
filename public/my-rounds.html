@@ -16636,11 +16636,31 @@ updateTotalsFromTable();
       premiumHoleIndex >= holesCount - 1;
 
     if (isFinalHole) {
-      premNextBtn.disabled = true;
-      premNextBtn.textContent = "Saving…";
 
-      try {
-        await playScoreHaptic("medium");
+  // Logged-in round owners use the new finish process.
+  if (
+    isLoggedIn() &&
+    currentRound?.is_owner === true
+  ) {
+    premNextBtn.disabled = true;
+    premNextBtn.textContent = "Saving…";
+
+    try {
+      await saveAndFinishRound();
+    } finally {
+      premNextBtn.disabled = false;
+      premNextBtn.textContent = "Save round";
+    }
+
+    return;
+  }
+
+  // Preserve existing behaviour for guests and participants.
+  premNextBtn.disabled = true;
+  premNextBtn.textContent = "Saving…";
+
+  try {
+    await playScoreHaptic("medium");
 
        // Guest rounds still require the existing local save.
 // Logged-in players are saved individually before navigation.
