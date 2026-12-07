@@ -5045,9 +5045,11 @@ if (command.type === "change_hole") {
 let teeRadarLastWatchPayloadKey = "";
 let teeRadarLastWatchSentAt = 0;
 let teeRadarWatchSendInProgress = false;
+let teeRadarRoundClosing = false;
     
 async function syncTeeRadarLiveActivity() {
   if (!teeRadarIsNativeApp()) return;
+  if (teeRadarRoundClosing) return;
 
   const LiveActivity = getTeeRadarLiveActivityPlugin();
 
@@ -5158,6 +5160,13 @@ async function syncTeeRadarLiveActivity() {
       "⚠️ Native Watch authentication sync failed"
     );
   }
+
+  if (
+  teeRadarRoundClosing ||
+  String(currentRoundId) !== String(watchData.roundId)
+) {
+  return;
+}    
 
   await Watch.sendRound(watchData);
 
@@ -5270,6 +5279,42 @@ try {
     );
   }
 }
+
+
+async function endTeeRadarWatchRound() {
+
+  teeRadarLastWatchPayloadKey = "";
+  teeRadarLastWatchSentAt = 0;
+
+  if (!teeRadarIsNativeApp()) return;
+
+  const Watch =
+    window.Capacitor?.Plugins?.TeeRadarWatch;
+
+  if (!Watch || typeof Watch.endRound !== "function") {
+    return;
+  }
+
+  try {
+
+    // Allow an existing Watch update to finish first.
+    while (teeRadarWatchSendInProgress) {
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+
+    await Watch.endRound();
+
+    console.log("⌚ TeeRadar Watch round end requested");
+
+  } catch (error) {
+
+    console.warn(
+      "⚠️ Could not end TeeRadar Watch round:",
+      error
+    );
+
+  }
+}    
 
 
 async function endTeeRadarLiveActivity() {
@@ -18493,8 +18538,11 @@ function enterRoundMode() {
   });
 }
 
-
 async function exitRoundMode() {
+
+  if (teeRadarRoundClosing) return;
+
+  teeRadarRoundClosing = true;
 
   document.documentElement.classList.remove(
     "round-mode"
@@ -18589,7 +18637,13 @@ async function exitRoundMode() {
    * It simply returns to My Rounds.
    */
   currentRoundId = null;
-  currentRound = null;
+currentRound = null;
+
+try {
+  await endTeeRadarWatchRound();
+} finally {
+  teeRadarRoundClosing = false;
+}
 
   premiumHoleIndex = 0;
   premiumPlayerIndex = 0;
