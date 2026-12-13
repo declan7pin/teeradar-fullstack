@@ -523,6 +523,107 @@ nav a:hover{
   </div>
 
   <h1>Analytics dashboard</h1>
+  <!-- ADMIN NOTIFICATIONS -->
+<div class="card" style="margin:16px 0;padding:20px;">
+
+  <div class="section-title">
+    Push notifications
+  </div>
+
+  <p class="muted-note">
+    Send announcements and updates to registered
+    TeeRadar mobile devices.
+  </p>
+
+  <div style="display:grid;gap:12px;">
+
+    <label for="adminPushSecret">
+      Admin security password
+    </label>
+
+    <input
+      id="adminPushSecret"
+      type="password"
+      autocomplete="off"
+      placeholder="Enter admin action secret"
+    >
+
+    <button type="button" id="adminPushCount">
+      Check registered devices
+    </button>
+
+    <div id="adminPushRecipients" class="muted-note">
+      Recipient count not loaded.
+    </div>
+
+    <label for="adminPushTitle">
+      Notification title
+    </label>
+
+    <input
+      id="adminPushTitle"
+      type="text"
+      maxlength="80"
+      placeholder="TeeRadar – New Update"
+    >
+
+    <label for="adminPushBody">
+      Notification message
+    </label>
+
+    <textarea
+      id="adminPushBody"
+      maxlength="250"
+      rows="4"
+      placeholder="Enter your notification message..."
+      style="width:100%;box-sizing:border-box;"
+    ></textarea>
+
+    <div style="
+      padding:16px;
+      border:1px solid #8885;
+      border-radius:12px;
+      background:#8881;
+    ">
+
+      <div class="muted-note">
+        NOTIFICATION PREVIEW
+      </div>
+
+      <strong id="adminPushPreviewTitle">
+        TeeRadar
+      </strong>
+
+      <div id="adminPushPreviewBody">
+        Your notification message will appear here.
+      </div>
+
+    </div>
+
+    <div style="display:flex;gap:10px;flex-wrap:wrap;">
+
+      <button type="button" id="adminPushTest">
+        Send test to me
+      </button>
+
+      <button
+        type="button"
+        id="adminPushAll"
+        style="background:#15803d;color:white;"
+      >
+        Send to everyone
+      </button>
+
+    </div>
+
+    <div
+      id="adminPushStatus"
+      class="muted-note"
+      role="status"
+    ></div>
+
+  </div>
+</div>
 <p class="page-sub">Live tee-time engagement across Western Australia.</p>
 
 <!-- Analytics filters -->
@@ -5690,6 +5791,226 @@ try {
 }
   }, 1500);
 });
+</script>
+
+  <script>
+(function () {
+
+  const el = id => document.getElementById(id);
+
+  const title = el("adminPushTitle");
+  const body = el("adminPushBody");
+  const secret = el("adminPushSecret");
+  const status = el("adminPushStatus");
+
+  const countButton = el("adminPushCount");
+  const testButton = el("adminPushTest");
+  const allButton = el("adminPushAll");
+
+  if (!title || !body || !secret) return;
+
+  function updatePreview() {
+    el("adminPushPreviewTitle").textContent =
+      title.value.trim() || "TeeRadar";
+
+    el("adminPushPreviewBody").textContent =
+      body.value.trim() ||
+      "Your notification message will appear here.";
+  }
+
+  title.addEventListener("input", updatePreview);
+  body.addEventListener("input", updatePreview);
+
+  function adminHeaders() {
+
+    const tokenKeys = [
+      "teeradar_jwt",
+      "teeradar_token",
+      "token",
+      "authToken",
+      "jwt",
+      "access_token"
+    ];
+
+    let token = "";
+
+    for (const key of tokenKeys) {
+      const value = localStorage.getItem(key);
+
+      if (value && value.trim().length > 10) {
+        token = value.trim();
+        break;
+      }
+    }
+
+    if (!token) {
+      throw new Error(
+        "Please log into your administrator account."
+      );
+    }
+
+    if (!secret.value.trim()) {
+      throw new Error(
+        "Enter your admin security password."
+      );
+    }
+
+    return {
+      "Content-Type": "application/json",
+      "Authorization": "Bearer " + token,
+      "x-admin-action-secret": secret.value.trim()
+    };
+  }
+
+  async function request(path, options = {}) {
+
+    const response = await fetch(path, {
+      ...options,
+      cache: "no-store",
+      headers: adminHeaders()
+    });
+
+    const data = await response.json();
+
+    if (!response.ok || !data.ok) {
+      throw new Error(
+        data.error || "Request failed."
+      );
+    }
+
+    return data;
+  }
+
+  function setBusy(busy) {
+    countButton.disabled = busy;
+    testButton.disabled = busy;
+    allButton.disabled = busy;
+  }
+
+  async function loadRecipients() {
+
+    setBusy(true);
+    status.textContent = "Checking registered devices...";
+
+    try {
+
+      const data = await request(
+        "/api/push/admin/recipients"
+      );
+
+      el("adminPushRecipients").textContent =
+        data.users + " registered users • " +
+        data.devices + " registered devices";
+
+      status.textContent = "Recipient count updated.";
+
+    } catch (err) {
+
+      status.textContent = "Error: " + err.message;
+
+    } finally {
+
+      setBusy(false);
+
+    }
+  }
+
+  async function sendNotification(mode) {
+
+    const notificationTitle = title.value.trim();
+    const notificationBody = body.value.trim();
+
+    if (!notificationTitle || !notificationBody) {
+
+      status.textContent =
+        "Enter a notification title and message.";
+
+      return;
+    }
+
+    if (mode === "all") {
+
+      const confirmed = window.confirm(
+        "Send this notification to ALL registered " +
+        "TeeRadar mobile users?\n\n" +
+        notificationTitle + "\n\n" +
+        notificationBody
+      );
+
+      if (!confirmed) return;
+
+    } else {
+
+      const confirmed = window.confirm(
+        "Send a test notification to your account?"
+      );
+
+      if (!confirmed) return;
+    }
+
+    setBusy(true);
+
+    status.textContent =
+      mode === "test"
+        ? "Sending test notification..."
+        : "Sending broadcast notification...";
+
+    try {
+
+      const result = await request(
+        "/api/push/admin/broadcast",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            title: notificationTitle,
+            body: notificationBody,
+            mode,
+            confirm: mode === "all"
+          })
+        }
+      );
+
+      status.textContent =
+        "Send completed. " +
+        "Users targeted: " + result.recipients +
+        " | Accepted by Firebase: " + result.sent +
+        " | Invalid tokens removed: " + result.removed +
+        " | Users with no successful send: " +
+        result.failedUsers;
+
+    } catch (err) {
+
+      status.textContent =
+        "Send failed or outcome unknown: " +
+        err.message +
+        ". Check before retrying.";
+
+    } finally {
+
+      setBusy(false);
+
+    }
+  }
+
+  countButton.addEventListener(
+    "click", loadRecipients
+  );
+
+  testButton.addEventListener(
+    "click", () => sendNotification("test")
+  );
+
+  allButton.addEventListener(
+    "click", () => sendNotification("all")
+  );
+
+  window.addEventListener("pagehide", () => {
+    secret.value = "";
+  });
+
+  updatePreview();
+
+})();
 </script>
 
 </body>
