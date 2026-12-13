@@ -2,6 +2,7 @@
 import express from "express";
 import db from "./db.js";
 import jwt from "jsonwebtoken"; // ✅ ADD
+import { verifySessionToken } from "./sessionControl.js";
 
 const router = express.Router();
 
@@ -107,7 +108,7 @@ ensureBookingAnalyticsTable();
 // -----------------------------
 // auth helpers (use server.js middleware if present)
 // -----------------------------
-function getEmailFromBearer(req) {
+async function getEmailFromBearer(req) {
   const auth = String(req.headers.authorization || "");
   const m = auth.match(/^Bearer\s+(.+)$/i);
   const token = m ? m[1].trim() : "";
@@ -122,7 +123,7 @@ function getEmailFromBearer(req) {
   if (!JWT_SECRET) return "";
 
   try {
-    const payload = jwt.verify(token, JWT_SECRET);
+    const payload = await verifySessionToken(token);
     return String(payload?.email || payload?.userEmail || payload?.sub || "")
       .trim()
       .toLowerCase();
@@ -130,7 +131,7 @@ function getEmailFromBearer(req) {
     return "";
   }
 }
-function isBookingAdminReq(req) {
+async function isBookingAdminReq(req) {
   // 1) bypass key (optional)
   const bypassKey = String(process.env.BOOKING_ADMIN_BYPASS_KEY || "").trim();
   const providedBypass = String(req.headers["x-booking-admin-key"] || "").trim();
@@ -152,7 +153,7 @@ function isBookingAdminReq(req) {
       .trim()
       .toLowerCase();
 
-  const bearerEmail = getEmailFromBearer(req);
+  const bearerEmail = await getEmailFromBearer(req);
   const effectiveEmail = authedEmail || bearerEmail;
 
   if (adminEmail && effectiveEmail && effectiveEmail === adminEmail) return true;
