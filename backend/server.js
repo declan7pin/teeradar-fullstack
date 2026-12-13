@@ -370,47 +370,6 @@ async function syncSubscriberStatusFromStripeByEmail(email) {
   return best;
 }
 
-// ✅ NEW: small helper to get email from body/query OR Bearer token
-function getEmailFromRequest(req) {
-  const fromBody = req.body && req.body.email ? String(req.body.email) : "";
-  const fromQuery = req.query && req.query.email ? String(req.query.email) : "";
-  let email = (fromBody || fromQuery || "").trim().toLowerCase();
-  if (email) return email;
-
-  const auth = String(req.headers.authorization || "");
-  const m = auth.match(/^Bearer\s+(.+)$/i);
-  const token = m ? m[1].trim() : "";
-  if (!token) return "";
-
-  // Prefer verified token if a secret exists
-  const JWT_SECRET =
-    process.env.JWT_SECRET ||
-    process.env.AUTH_JWT_SECRET ||
-    process.env.AUTH_SECRET ||
-    "";
-
-  try {
-    if (JWT_SECRET) {
-      const payload = jwt.verify(token, JWT_SECRET);
-      const tokenEmail =
-        (payload && (payload.email || payload.userEmail || payload.sub)) || "";
-      return String(tokenEmail).trim().toLowerCase();
-    }
-  } catch {
-    // fall through to decode-only
-  }
-
-  // Fallback: decode without verifying
-  try {
-    const payload = jwt.decode(token);
-    const tokenEmail =
-      (payload && (payload.email || payload.userEmail || payload.sub)) || "";
-    return String(tokenEmail).trim().toLowerCase();
-  } catch {
-    return "";
-  }
-}
-
 // ✅ NEW: ensure users table has plan column (Stripe/webhooks + analytics rely on it)
 async function ensureUsersPlanColumn() {
   try {
@@ -1378,9 +1337,11 @@ const cancelUrl =
 // -------------------------------------------------
 // ✅ Billing portal – open Stripe customer portal
 // -------------------------------------------------
-app.post("/api/billing/portal", async (req, res) => {
+app.post("/api/billing/portal", requireAuth, async (req, res) => {
   try {
-    const trimmedEmail = getEmailFromRequest(req);
+    const trimmedEmail = String(
+      req.user?.email || ""
+    ).trim().toLowerCase();
     const { returnUrl } = req.body || {};
 
     if (!trimmedEmail) {
@@ -1488,9 +1449,11 @@ app.get("/api/account/plan", async (req, res) => {
     });
   }
 });
-app.post("/api/admin/subscriber-status/resync", async (req, res) => {
+app.post("/api/admin/subscriber-status/resync", requireAuth, async (req, res) => {
   try {
-    const emailFromReq = getEmailFromRequest(req);
+    const emailFromReq = String(
+      req.user?.email || ""
+    ).trim().toLowerCase();
     if (!isSuperAdmin(emailFromReq)) {
       return res.status(403).json({ ok: false, error: "forbidden" });
     }
