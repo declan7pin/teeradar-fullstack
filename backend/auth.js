@@ -78,6 +78,21 @@ async function rotateRefreshToken(token) {
   try {
     await client.query("BEGIN");
 
+    const sessionControl = await client.query(`
+  SELECT session_version
+  FROM auth_session_control
+  WHERE id = 1
+  FOR SHARE
+`);
+
+if (sessionControl.rowCount !== 1) {
+  throw new Error("Session control unavailable");
+}
+
+const sessionVersion = String(
+  sessionControl.rows[0].session_version
+);
+
     const result = await client.query(
       `
         SELECT
@@ -134,12 +149,13 @@ async function rotateRefreshToken(token) {
     await client.query("COMMIT");
 
     return {
-      refreshToken: newToken,
-      user: {
-        id: current.user_id,
-        email: current.email
-      }
-    };
+  refreshToken: newToken,
+  sessionVersion,
+  user: {
+    id: current.user_id,
+    email: current.email
+  }
+};
 
   } catch (err) {
     try {
@@ -1121,7 +1137,10 @@ authRouter.post("/refresh", async (req, res) => {
       });
     }
 
-    const token = await signToken(rotated.user);
+    const token = await signToken(
+  rotated.user,
+  rotated.sessionVersion
+);
 
     return res.json({
       ok: true,
