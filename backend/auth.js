@@ -42,26 +42,63 @@ function hashRefreshToken(token) {
     .digest("hex");
 }
 
-async function createRefreshToken(userId) {
-  const token = crypto.randomBytes(48).toString("hex");
+async function createLoginSession(user) {
+  const refreshToken = crypto.randomBytes(48).toString("hex");
+  const client = await db.connect();
 
-  await db.query(
-    `
-      INSERT INTO auth_refresh_tokens (
-        user_id,
-        token_hash,
-        expires_at
-      )
-      VALUES (
-        $1,
-        $2,
-        NOW() + INTERVAL '90 days'
-      )
-    `,
-    [userId, hashRefreshToken(token)]
-  );
+  try {
+    await client.query("BEGIN");
 
-  return token;
+    const sessionControl = await client.query(`
+      SELECT session_version
+      FROM auth_session_control
+      WHERE id = 1
+      FOR SHARE
+    `);
+
+    if (sessionControl.rowCount !== 1) {
+      throw new Error("Session control unavailable");
+    }
+
+    const sessionVersion = String(
+      sessionControl.rows[0].session_version
+    );
+
+    const token = await signToken(user, sessionVersion);
+
+    await client.query(
+      `
+        INSERT INTO auth_refresh_tokens (
+          user_id,
+          token_hash,
+          expires_at
+        )
+        VALUES (
+          $1,
+          $2,
+          NOW() + INTERVAL '90 days'
+        )
+      `,
+      [user.id, hashRefreshToken(refreshToken)]
+    );
+
+    await client.query("COMMIT");
+
+    return {
+      token,
+      refreshToken
+    };
+
+  } catch (err) {
+    try {
+      await client.query("ROLLBACK");
+    } catch {}
+
+    throw err;
+
+  } finally {
+    client.release();
+  }
 }
 
 async function rotateRefreshToken(token) {
@@ -550,14 +587,11 @@ authRouter.post(
        * JWT
        */
 
-      const token =
-        await signToken({
-          id: row.id,
-          email: row.email,
-        });
-
-      const refreshToken =
-        await createRefreshToken(row.id);
+      const { token, refreshToken } =
+  await createLoginSession({
+    id: row.id,
+    email: row.email
+  });
 
       /*
        * Return user
@@ -743,14 +777,11 @@ authRouter.post(
        * JWT
        */
 
-      const token =
-        await signToken({
-          id: user.id,
-          email: user.email,
-        });
-
-      const refreshToken =
-        await createRefreshToken(user.id);
+      const { token, refreshToken } =
+  await createLoginSession({
+    id: user.id,
+    email: user.email
+  });
 
       return res.json({
         ok: true,
