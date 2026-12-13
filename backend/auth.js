@@ -1,3 +1,4 @@
+
 // backend/auth.js
 
 import express from "express";
@@ -5,6 +6,11 @@ import bcrypt from "bcryptjs";
 import db from "./db.js";
 import jwt from "jsonwebtoken";
 import crypto from "node:crypto";
+import {
+  getSessionVersion,
+  signSessionToken,
+  verifySessionToken
+} from "./sessionControl.js";
 
 // Optional: SQLite analytics tracking
 import analyticsDb from "./db/analyticsDb.js";
@@ -21,20 +27,10 @@ const JWT_SECRET =
   process.env.AUTH_SECRET ||
   "";
 
-function signToken(user) {
-  if (!JWT_SECRET) return "";
-
-  return jwt.sign(
-    {
-      id: user.id,
-      email: user.email,
-    },
-    JWT_SECRET,
-    {
-      expiresIn: "30d",
-    }
-  );
+async function signToken(user, sessionVersion) {
+  return signSessionToken(user, sessionVersion);
 }
+
 /* =========================================================
    SECURE REFRESH TOKENS
    ========================================================= */
@@ -517,8 +513,8 @@ authRouter.post(
        * JWT
        */
 
-            const token =
-        signToken({
+      const token =
+        await signToken({
           id: row.id,
           email: row.email,
         });
@@ -530,7 +526,7 @@ authRouter.post(
        * Return user
        */
 
-            return res.json({
+      return res.json({
         ok: true,
 
         token:
@@ -710,8 +706,8 @@ authRouter.post(
        * JWT
        */
 
-            const token =
-        signToken({
+      const token =
+        await signToken({
           id: user.id,
           email: user.email,
         });
@@ -719,7 +715,7 @@ authRouter.post(
       const refreshToken =
         await createRefreshToken(user.id);
 
-            return res.json({
+      return res.json({
         ok: true,
 
         token:
@@ -869,7 +865,7 @@ authRouter.post(
        */
 
       const token =
-        signToken({
+        await signToken({
           id: user.id,
           email: user.email,
         });
@@ -1104,7 +1100,7 @@ authRouter.post("/refresh", async (req, res) => {
       });
     }
 
-    const token = signToken(rotated.user);
+    const token = await signToken(rotated.user);
 
     return res.json({
       ok: true,
