@@ -1101,12 +1101,13 @@ authRouter.post("/refresh", async (req, res) => {
 
     const rotated = await rotateRefreshToken(refreshToken);
 
-    if (!rotated) {
-      return res.status(401).json({
-        ok: false,
-        error: "Refresh session expired or invalid"
-      });
-    }
+   if (!rotated) {
+  return res.status(401).json({
+    ok: false,
+    error: "Refresh session expired or invalid",
+    code: "REFRESH_SESSION_INVALID"
+  });
+}
 
     const token = await signToken(
   rotated.user,
