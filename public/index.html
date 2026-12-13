@@ -5720,5 +5720,449 @@ setInterval(() => {
 
 });
 </script>
+<!-- TEERADAR HOME PERMISSIONS -->
+<style>
+  #trPermissionOverlay[hidden],
+  #trPermissionOverlay [hidden] {
+    display: none !important;
+  }
+
+  #trPermissionOverlay {
+    position: fixed;
+    inset: 0;
+    z-index: 99999;
+    background: rgba(0, 0, 0, 0.65);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+  }
+
+  #trPermissionCard {
+    width: 100%;
+    max-width: 420px;
+    max-height: 85vh;
+    overflow-y: auto;
+    background: #ffffff;
+    color: #17251f;
+    border-radius: 22px;
+    padding: 24px;
+    box-sizing: border-box;
+    box-shadow: 0 15px 50px rgba(0,0,0,0.25);
+  }
+
+  #trPermissionCard h2 {
+    font-size: 23px;
+    margin: 0 0 10px;
+    text-align: center;
+    color: #17251f;
+  }
+
+  #trPermissionCard p {
+    font-size: 14px;
+    line-height: 1.5;
+    color: #647067;
+    margin: 8px 0 14px;
+  }
+
+  .tr-permission-intro {
+    text-align: center;
+  }
+
+  .tr-permission-section {
+    padding: 18px 0;
+    border-top: 1px solid #e5e9e6;
+  }
+
+  .tr-permission-section h3 {
+    margin: 0;
+    font-size: 17px;
+    color: #17251f;
+  }
+
+  .tr-permission-button {
+    width: 100%;
+    padding: 13px;
+    border: 0;
+    border-radius: 12px;
+    background: #246b50;
+    color: #ffffff;
+    font-size: 15px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .tr-permission-button:disabled {
+    opacity: 0.6;
+  }
+
+  #trPermissionLater {
+    width: 100%;
+    background: transparent;
+    border: 0;
+    color: #647067;
+    padding: 12px;
+    font-size: 14px;
+    cursor: pointer;
+  }
+
+  #trPermissionCard .tr-permission-status {
+    font-size: 12px;
+    margin: 8px 0 0;
+  }
+</style>
+
+<div id="trPermissionOverlay" hidden>
+  <div id="trPermissionCard"
+       role="dialog"
+       aria-modal="true"
+       aria-labelledby="trPermissionHeading">
+
+    <h2 id="trPermissionHeading">
+      Get the most out of TeeRadar
+    </h2>
+
+    <p class="tr-permission-intro">
+      Enable notifications and location for a better
+      golfing experience.
+    </p>
+
+    <div id="trNotificationSection"
+         class="tr-permission-section" hidden>
+
+      <h3>Enable notifications</h3>
+
+      <p>
+        Receive tee-time alerts, round invitations,
+        friend requests and important TeeRadar updates.
+      </p>
+
+      <button id="trEnableNotifications"
+              class="tr-permission-button"
+              type="button">
+        Enable notifications
+      </button>
+
+      <p id="trNotificationStatus"
+         class="tr-permission-status"
+         role="status"></p>
+    </div>
+
+    <div id="trLocationSection"
+         class="tr-permission-section" hidden>
+
+      <h3>Enable location</h3>
+
+      <p>
+        Find nearby golf courses, access live GPS
+        distances and accurately track your shots.
+      </p>
+
+      <button id="trEnableLocation"
+              class="tr-permission-button"
+              type="button">
+        Enable location
+      </button>
+
+      <p id="trLocationStatus"
+         class="tr-permission-status"
+         role="status"></p>
+    </div>
+
+    <button id="trPermissionLater" type="button">
+      Maybe later
+    </button>
+
+  </div>
+</div>
+<!-- END TEERADAR HOME PERMISSIONS -->
+  <script>
+(function () {
+  "use strict";
+
+  const overlay = document.getElementById("trPermissionOverlay");
+  const notificationSection = document.getElementById("trNotificationSection");
+  const locationSection = document.getElementById("trLocationSection");
+
+  const notificationButton = document.getElementById("trEnableNotifications");
+  const locationButton = document.getElementById("trEnableLocation");
+  const laterButton = document.getElementById("trPermissionLater");
+
+  const notificationStatus = document.getElementById("trNotificationStatus");
+  const locationStatus = document.getElementById("trLocationStatus");
+
+  let checking = false;
+  let registeredSession = "";
+  let dismissedSession = "";
+
+  function getSession() {
+    const email = (
+      localStorage.getItem("teeradar_user_email") || ""
+    ).trim().toLowerCase();
+
+    const token = localStorage.getItem("teeradar_jwt") || "";
+    const lastAuth = localStorage.getItem("teeradar_last_auth") || "";
+
+    if (!email || !token) return null;
+
+    return {
+      email,
+      key: email + ":" + lastAuth
+    };
+  }
+
+  function isNativeMobile() {
+    const platform = window.Capacitor?.getPlatform?.();
+
+    return platform === "ios" || platform === "android";
+  }
+
+  function getFirebase() {
+    return window.Capacitor?.Plugins?.FirebaseMessaging;
+  }
+
+  function getLocation() {
+    return window.Capacitor?.Plugins?.Geolocation;
+  }
+
+  function hideOverlay() {
+    overlay.hidden = true;
+  }
+
+  function updateOverlay() {
+    if (notificationSection.hidden && locationSection.hidden) {
+      hideOverlay();
+    }
+  }
+
+  async function checkHomePermissions() {
+    if (checking || !isNativeMobile()) return;
+
+    if (!document.documentElement.classList.contains("app-ready")) {
+      return;
+    }
+
+    const session = getSession();
+
+    if (!session) {
+      hideOverlay();
+      return;
+    }
+
+    checking = true;
+
+    try {
+      const firebase = getFirebase();
+      const geolocation = getLocation();
+
+      let needsNotifications = false;
+      let needsLocation = false;
+
+      if (firebase) {
+        try {
+          const permission = await firebase.checkPermissions();
+
+          needsNotifications = permission.receive !== "granted";
+
+          if (permission.receive === "denied") {
+            notificationStatus.textContent =
+              "Notifications are disabled. You can enable them in your phone's Settings.";
+          } else {
+            notificationStatus.textContent = "";
+          }
+        } catch (error) {
+          console.warn("Notification permission check failed:", error);
+        }
+      }
+
+      if (geolocation) {
+        try {
+          const permission = await geolocation.checkPermissions();
+
+          needsLocation =
+            permission.location !== "granted" &&
+            permission.coarseLocation !== "granted";
+
+          if (permission.location === "denied" && needsLocation) {
+            locationStatus.textContent =
+              "Location is disabled. You can enable it in your phone's Settings.";
+          } else {
+            locationStatus.textContent = "";
+          }
+        } catch (error) {
+          console.warn("Location permission check failed:", error);
+        }
+      }
+
+      if (getSession()?.key !== session.key) {
+        hideOverlay();
+        return;
+      }
+
+      notificationSection.hidden = !needsNotifications;
+      locationSection.hidden = !needsLocation;
+
+      const previouslyDismissed =
+        dismissedSession === session.key ||
+        sessionStorage.getItem("tr_permissions_dismissed") === session.key;
+
+      overlay.hidden =
+        previouslyDismissed ||
+        (!needsNotifications && !needsLocation);
+
+    } finally {
+      checking = false;
+    }
+  }
+
+  notificationButton.addEventListener("click", async function () {
+    const session = getSession();
+
+    if (!session) return;
+
+    notificationButton.disabled = true;
+    notificationStatus.textContent = "Requesting permission...";
+
+    try {
+      const firebase = getFirebase();
+
+      if (!firebase || !window.TeeRadarPush?.enablePush) {
+        throw new Error("Notifications are unavailable.");
+      }
+
+      const permission = await firebase.checkPermissions();
+
+      if (permission.receive === "denied") {
+        notificationStatus.textContent =
+          "Open your phone's Settings, select TeeRadar and allow notifications.";
+        return;
+      }
+
+      await window.TeeRadarPush.enablePush(session.email);
+
+      if (getSession()?.key !== session.key) {
+        hideOverlay();
+        return;
+      }
+
+      registeredSession = session.key;
+
+      notificationStatus.textContent = "Notifications enabled.";
+      notificationSection.hidden = true;
+
+      updateOverlay();
+
+    } catch (error) {
+      notificationStatus.textContent =
+        "Could not enable notifications. Check your phone's Settings or try again.";
+      console.warn("Home notification setup failed:", error);
+
+    } finally {
+      notificationButton.disabled = false;
+    }
+  });
+
+  locationButton.addEventListener("click", async function () {
+    locationButton.disabled = true;
+    locationStatus.textContent = "Requesting permission...";
+
+    try {
+      const geolocation = getLocation();
+
+      if (!geolocation) {
+        throw new Error("Location plugin unavailable.");
+      }
+
+      let permission = await geolocation.checkPermissions();
+
+      if (
+        permission.location === "denied" &&
+        permission.coarseLocation !== "granted"
+      ) {
+        locationStatus.textContent =
+          "Open your phone's Settings, select TeeRadar and allow location while using the app.";
+        return;
+      }
+
+      if (
+        permission.location !== "granted" &&
+        permission.coarseLocation !== "granted"
+      ) {
+        permission = await geolocation.requestPermissions();
+      }
+
+      if (
+        permission.location === "granted" ||
+        permission.coarseLocation === "granted"
+      ) {
+        locationStatus.textContent = "Location enabled.";
+        locationSection.hidden = true;
+
+        updateOverlay();
+      } else {
+        locationStatus.textContent =
+          "Location was not enabled. You can change this in your phone's Settings.";
+      }
+
+    } catch (error) {
+      locationStatus.textContent =
+        "Could not enable location. Check your phone's Settings.";
+      console.warn("Home location setup failed:", error);
+
+    } finally {
+      locationButton.disabled = false;
+    }
+  });
+
+  laterButton.addEventListener("click", function () {
+    const session = getSession();
+
+    if (session) {
+      dismissedSession = session.key;
+
+      sessionStorage.setItem(
+        "tr_permissions_dismissed",
+        session.key
+      );
+    }
+
+    hideOverlay();
+  });
+
+  function initialiseHomePermissions() {
+    if (!isNativeMobile()) return;
+
+    let attempts = 0;
+
+    const waitForHome = setInterval(function () {
+      attempts++;
+
+      if (document.documentElement.classList.contains("app-ready")) {
+        clearInterval(waitForHome);
+        checkHomePermissions();
+      } else if (attempts >= 60) {
+        clearInterval(waitForHome);
+      }
+    }, 500);
+  }
+
+  document.addEventListener("visibilitychange", function () {
+    if (
+      document.visibilityState === "visible" &&
+      !notificationButton.disabled &&
+      !locationButton.disabled
+    ) {
+      checkHomePermissions();
+    }
+  });
+
+  window.addEventListener("pageshow", function () {
+    checkHomePermissions();
+  });
+
+  initialiseHomePermissions();
+
+})();
+</script>
 </body>
 </html>
