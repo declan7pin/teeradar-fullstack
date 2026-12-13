@@ -1,5 +1,7 @@
 // backend/pushRoutes.js
 import express from "express";
+import crypto from "node:crypto";
+import jwt from "jsonwebtoken";
 import webpush from "web-push";
 import admin from "firebase-admin";
 import db from "./db.js";
@@ -754,4 +756,267 @@ router.post("/notifications/read-all", async (req, res) => {
     res.status(500).json({ ok: false, error: "notifications_read_all_failed" });
   }
 });
+// ============================================================
+// ADMIN ACTION SECURITY
+// ============================================================
+
+function requireSecureAdmin(req, res, next) {
+  const adminEmail = String(
+    process.env.ADMIN_EMAIL || ""
+  ).trim().toLowerCase();
+
+  const actionSecret = String(
+    process.env.ADMIN_ACTION_SECRET || ""
+  ).trim();
+
+  const jwtSecret =
+    process.env.JWT_SECRET ||
+    process.env.AUTH_JWT_SECRET ||
+    process.env.AUTH_SECRET ||
+    "";
+
+  if (!adminEmail || !actionSecret || !jwtSecret) {
+    return res.status(503).json({
+      ok: false,
+      error: "admin_not_configured"
+    });
+  }
+
+  try {
+    const authorization = String(
+      req.headers.authorization || ""
+    );
+
+    if (!authorization.startsWith("Bearer ")) {
+      return res.status(401).json({
+        ok: false,
+        error: "authentication_required"
+      });
+    }
+
+    const decoded = jwt.verify(
+      authorization.slice(7),
+      jwtSecret,
+      { algorithms: ["HS256"] }
+    );
+
+    if (
+      normalizeEmail(decoded.email) !== adminEmail
+    ) {
+      return res.status(403).json({
+        ok: false,
+        error: "admin_required"
+      });
+    }
+
+    const provided = String(
+      req.headers["x-admin-action-secret"] || ""
+    );
+
+    const expectedHash = crypto
+      .createHash("sha256")
+      .update(actionSecret)
+      .digest();
+
+    const providedHash = crypto
+      .createHash("sha256")
+      .update(provided)
+      .digest();
+
+    if (!crypto.timingSafeEqual(
+      expectedHash,
+      providedHash
+    )) {
+      return res.status(403).json({
+        ok: false,
+        error: "invalid_admin_secret"
+      });
+    }
+
+    req.adminEmail = adminEmail;
+    next();
+
+  } catch {
+    return res.status(401).json({
+      ok: false,
+      error: "invalid_session"
+    });
+  }
+}
+
+// ============================================================
+// ADMIN NOTIFICATION RECIPIENT COUNT
+// ============================================================
+
+router.get(
+  "/admin/recipients",
+  requireSecureAdmin,
+  async (req, res) => {
+    try {
+      const { rows } = await db.query(`
+        SELECT
+          COUNT(DISTINCT LOWER(email))::int AS users,
+          COUNT(DISTINCT token)::int AS devices
+        FROM mobile_push_tokens
+        WHERE token IS NOT NULL
+          AND TRIM(token) <> ''
+      `);
+
+      res.json({
+        ok: true,
+        users: rows[0].users,
+        devices: rows[0].devices
+      });
+
+    } catch (err) {
+      console.error("Admin recipients error:", err);
+
+      res.status(500).json({
+        ok: false,
+        error: "recipient_count_failed"
+      });
+    }
+  }
+);
+
+// ============================================================
+// ADMIN SEND NOTIFICATION
+// ============================================================
+
+let adminNotificationSending = false;
+
+router.post(
+  "/admin/broadcast",
+  requireSecureAdmin,
+  async (req, res) => {
+
+    const title = String(
+      req.body?.title || ""
+    ).trim();
+
+    const body = String(
+      req.body?.body || ""
+    ).trim();
+
+    const mode = req.body?.mode;
+
+    if (
+      !title ||
+      !body ||
+      title.length > 80 ||
+      body.length > 250
+    ) {
+      return res.status(400).json({
+        ok: false,
+        error: "invalid_notification"
+      });
+    }
+
+    if (!["test", "all"].includes(mode)) {
+      return res.status(400).json({
+        ok: false,
+        error: "invalid_send_mode"
+      });
+    }
+
+    if (
+      mode === "all" &&
+      req.body?.confirm !== true
+    ) {
+      return res.status(400).json({
+        ok: false,
+        error: "confirmation_required"
+      });
+    }
+
+    if (!admin.apps.length) {
+      return res.status(503).json({
+        ok: false,
+        error: "firebase_not_configured"
+      });
+    }
+
+    if (adminNotificationSending) {
+      return res.status(409).json({
+        ok: false,
+        error: "notification_already_sending"
+      });
+    }
+
+    adminNotificationSending = true;
+
+    try {
+      const { rows } = await db.query(`
+        SELECT DISTINCT LOWER(TRIM(email)) AS email
+        FROM mobile_push_tokens
+        WHERE email IS NOT NULL
+          AND TRIM(email) <> ''
+          AND token IS NOT NULL
+          AND TRIM(token) <> ''
+          AND (
+            $1 = 'all'
+            OR LOWER(TRIM(email)) = $2
+          )
+      `, [mode, req.adminEmail]);
+
+      let sent = 0;
+      let removed = 0;
+      let failedUsers = 0;
+
+      for (const row of rows) {
+        try {
+          const result = await sendMobilePushToEmail(
+            row.email,
+            {
+              title,
+              body,
+              type: "GENERAL",
+              url: "/index.html"
+            }
+          );
+
+          sent += Number(result.sent || 0);
+          removed += Number(result.removed || 0);
+
+          if (!result.sent) failedUsers++;
+
+        } catch (err) {
+          failedUsers++;
+          console.error(
+            "Admin notification recipient failed:",
+            err?.message
+          );
+        }
+      }
+
+      console.log("Admin notification completed", {
+        mode,
+        recipients: rows.length,
+        sent,
+        removed,
+        failedUsers
+      });
+
+      res.json({
+        ok: true,
+        mode,
+        recipients: rows.length,
+        sent,
+        removed,
+        failedUsers
+      });
+
+    } catch (err) {
+      console.error("Admin broadcast error:", err);
+
+      res.status(500).json({
+        ok: false,
+        error: "broadcast_failed"
+      });
+
+    } finally {
+      adminNotificationSending = false;
+    }
+  }
+);
 export default router;
