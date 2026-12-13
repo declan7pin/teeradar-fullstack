@@ -157,7 +157,7 @@ async function rotateRefreshToken(token) {
    AUTH MIDDLEWARE
    ========================================================= */
 
-export function requireAuth(req, res, next) {
+export async function requireAuth(req, res, next) {
   try {
     if (!JWT_SECRET) {
       return res.status(500).json({
@@ -184,7 +184,7 @@ export function requireAuth(req, res, next) {
     }
 
     const payload =
-      jwt.verify(token, JWT_SECRET);
+  await verifySessionToken(token);
 
     req.user = {
       id: payload.id,
@@ -194,11 +194,32 @@ export function requireAuth(req, res, next) {
     return next();
 
   } catch (err) {
+  if (err.code === "SESSION_REVOKED") {
     return res.status(401).json({
       ok: false,
-      error: "Invalid token",
+      error: "Session revoked",
+      code: "SESSION_REVOKED"
     });
   }
+
+  if (
+    err.name === "JsonWebTokenError" ||
+    err.name === "TokenExpiredError" ||
+    err.name === "NotBeforeError"
+  ) {
+    return res.status(401).json({
+      ok: false,
+      error: "Invalid token"
+    });
+  }
+
+  console.error("Session validation failed:", err.message);
+
+  return res.status(503).json({
+    ok: false,
+    error: "Session validation unavailable"
+  });
+}
 }
 
 /* =========================================================
