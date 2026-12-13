@@ -1,7 +1,7 @@
 // backend/pushRoutes.js
 import express from "express";
 import crypto from "node:crypto";
-import jwt from "jsonwebtoken";
+import { verifySessionToken } from "./sessionControl.js";
 import webpush from "web-push";
 import admin from "firebase-admin";
 import db from "./db.js";
@@ -760,7 +760,7 @@ router.post("/notifications/read-all", async (req, res) => {
 // ADMIN ACTION SECURITY
 // ============================================================
 
-function requireSecureAdmin(req, res, next) {
+async function requireSecureAdmin(req, res, next) {
   const adminEmail = String(
     process.env.ADMIN_EMAIL || ""
   ).trim().toLowerCase();
@@ -794,11 +794,9 @@ function requireSecureAdmin(req, res, next) {
       });
     }
 
-    const decoded = jwt.verify(
-      authorization.slice(7),
-      jwtSecret,
-      { algorithms: ["HS256"] }
-    );
+    const decoded = await verifySessionToken(
+  authorization.slice(7)
+);
 
     if (
       normalizeEmail(decoded.email) !== adminEmail
@@ -836,12 +834,33 @@ function requireSecureAdmin(req, res, next) {
     req.adminEmail = adminEmail;
     next();
 
-  } catch {
+  } catch (err) {
+  if (err.code === "SESSION_REVOKED") {
+    return res.status(401).json({
+      ok: false,
+      error: "Session revoked",
+      code: "SESSION_REVOKED"
+    });
+  }
+
+  if (
+    err.name === "JsonWebTokenError" ||
+    err.name === "TokenExpiredError" ||
+    err.name === "NotBeforeError"
+  ) {
     return res.status(401).json({
       ok: false,
       error: "invalid_session"
     });
   }
+
+  console.error("Admin session validation failed:", err.message);
+
+  return res.status(503).json({
+    ok: false,
+    error: "session_validation_unavailable"
+  });
+}
 }
 
 // ============================================================
