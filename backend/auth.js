@@ -990,78 +990,18 @@ authRouter.post(
 
 authRouter.get(
   "/me",
+  requireAuth,
   async (req, res) => {
     try {
 
-      let normEmail = "";
+      const normEmail = normaliseEmail(req.user?.email);
 
-      /*
-       * Prefer Bearer token
-       */
-
-      const auth =
-        String(
-          req.headers.authorization || ""
-        );
-
-      const match =
-        auth.match(
-          /^Bearer\s+(.+)$/i
-        );
-
-      const token =
-        match
-          ? match[1].trim()
-          : "";
-
-      if (
-        token &&
-        JWT_SECRET
-      ) {
-        try {
-          const payload =
-            jwt.verify(
-              token,
-              JWT_SECRET
-            );
-
-          normEmail =
-            normaliseEmail(
-              payload.email
-            );
-
-        } catch {
-          /*
-           * Ignore invalid token here so the
-           * existing fallback identification
-           * remains available.
-           */
-        }
-      }
-
-      /*
-       * Existing fallback support
-       */
-
-      const headerEmail =
-        req.headers["x-user-email"];
-
-      const queryEmail =
-        req.query.email;
-
-      normEmail =
-        normaliseEmail(
-          normEmail ||
-          headerEmail ||
-          queryEmail
-        );
-
-      if (!normEmail) {
-        return res.status(401).json({
-          ok: false,
-          error: "Missing email",
-        });
-      }
+if (!normEmail) {
+  return res.status(401).json({
+    ok: false,
+    error: "Missing authenticated email"
+  });
+}
 
       /*
        * Get user
