@@ -47,7 +47,7 @@ import db from "./db.js";
 import { getCachedSlots, saveSlotsToCache } from "./slotCache.js";
 
 // Auth router
-import authRouter from "./auth.js";
+import authRouter, { requireAuth } from "./auth.js";
 
 // 🔔 Alerts (NEW)
 import alertsRouter from "./alertsRoutes.js";
@@ -411,37 +411,6 @@ function getEmailFromRequest(req) {
   }
 }
 
-// ✅ NEW: require login via Bearer token (for "My Rounds")
-function requireAuth(req, res, next) {
-  const JWT_SECRET =
-    process.env.JWT_SECRET ||
-    process.env.AUTH_JWT_SECRET ||
-    process.env.AUTH_SECRET ||
-    "";
-
-  if (!JWT_SECRET) {
-    return res.status(500).json({ ok: false, error: "JWT_SECRET not set" });
-  }
-
-  const auth = String(req.headers.authorization || "");
-  const m = auth.match(/^Bearer\s+(.+)$/i);
-  const token = m ? m[1].trim() : "";
-
-  if (!token) {
-    return res.status(401).json({ ok: false, error: "Missing token" });
-  }
-
-  try {
-    const payload = jwt.verify(token, JWT_SECRET);
-    req.user = {
-      id: payload.id,
-      email: payload.email,
-    };
-    return next();
-  } catch {
-    return res.status(401).json({ ok: false, error: "Invalid token" });
-  }
-}
 // ✅ NEW: ensure users table has plan column (Stripe/webhooks + analytics rely on it)
 async function ensureUsersPlanColumn() {
   try {
