@@ -5,7 +5,7 @@
   <title>TeeRadar — Find a tee time across Australia</title>
   <meta
   name="viewport"
-  content="width=device-width, initial-scale=1, viewport-fit=cover"
+  content="width=device-width, i nitial-scale=1, viewport-fit=cover"
 />
 
   <!-- Meta / Facebook domain verification -->
@@ -5893,7 +5893,8 @@ setInterval(() => {
 
   let checking = false;
   let registeredSession = "";
-  let dismissedSession = "";
+let dismissedSession = "";
+let notificationEnableRequested = "";
 
   function getSession() {
     const email = (
@@ -5963,6 +5964,31 @@ setInterval(() => {
           const permission = await firebase.checkPermissions();
 
           needsNotifications = permission.receive !== "granted";
+          if (
+  permission.receive === "granted" &&
+  notificationEnableRequested === session.key &&
+  registeredSession !== session.key &&
+  !notificationButton.disabled &&
+  getSession()?.key === session.key &&
+  window.TeeRadarPush?.enablePush
+) {
+  try {
+    await window.TeeRadarPush.enablePush(session.email);
+
+    registeredSession = session.key;
+    notificationEnableRequested = "";
+
+    console.log("TeeRadar notification device registered.");
+
+  } catch (error) {
+    needsNotifications = true;
+
+    console.warn(
+      "Automatic notification registration failed:",
+      error
+    );
+  }
+}
 
           if (permission.receive === "denied") {
             notificationStatus.textContent =
@@ -6020,8 +6046,10 @@ setInterval(() => {
 
     if (!session) return;
 
-    notificationButton.disabled = true;
-    notificationStatus.textContent = "Requesting permission...";
+   notificationEnableRequested = session.key;
+
+notificationButton.disabled = true;
+notificationStatus.textContent = "Requesting permission...";
 
     try {
       const firebase = getFirebase();
@@ -6033,10 +6061,19 @@ setInterval(() => {
       const permission = await firebase.checkPermissions();
 
       if (permission.receive === "denied") {
-        notificationStatus.textContent =
-          "Open your phone's Settings, select TeeRadar and allow notifications.";
-        return;
-      }
+  notificationStatus.textContent =
+    "Allow notifications in your phone's Settings.";
+
+  const settings = window.Capacitor?.Plugins?.TeeRadarSettings;
+
+  if (settings?.openSettings) {
+    await settings.openSettings({
+      type: "notifications"
+    });
+  }
+
+  return;
+}
 
       await window.TeeRadarPush.enablePush(session.email);
 
@@ -6076,13 +6113,22 @@ setInterval(() => {
       let permission = await geolocation.checkPermissions();
 
       if (
-        permission.location === "denied" &&
-        permission.coarseLocation !== "granted"
-      ) {
-        locationStatus.textContent =
-          "Open your phone's Settings, select TeeRadar and allow location while using the app.";
-        return;
-      }
+  permission.location === "denied" &&
+  permission.coarseLocation !== "granted"
+) {
+  locationStatus.textContent =
+    "Allow location while using TeeRadar in your phone's Settings.";
+
+  const settings = window.Capacitor?.Plugins?.TeeRadarSettings;
+
+  if (settings?.openSettings) {
+    await settings.openSettings({
+      type: "app"
+    });
+  }
+
+  return;
+}
 
       if (
         permission.location !== "granted" &&
