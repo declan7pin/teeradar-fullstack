@@ -5864,7 +5864,8 @@ try {
 
   async function request(path, options = {}) {
 
-    const response = await fetch(path, {
+    const response = await fetch(
+  new URL(path, "https://teeradar.com.au").href, {
       ...options,
       cache: "no-store",
       headers: adminHeaders()
