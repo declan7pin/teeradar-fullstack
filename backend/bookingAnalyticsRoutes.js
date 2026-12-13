@@ -565,7 +565,7 @@ router.get("/api/book/course-admin/analytics/daily", requireCourseAdminOrBypass,
 // -----------------------------
 router.get("/api/book/admin/analytics/bookings", async (req, res) => {
   try {
-    if (!isBookingAdminReq(req)) {
+    if (!(await isBookingAdminReq(req))) {
       return res.status(401).json({ ok: false, error: "Not logged in as booking admin" });
     }
 
@@ -693,7 +693,7 @@ router.get("/api/book/admin/analytics/bookings", async (req, res) => {
 // -----------------------------
 router.get("/api/book/admin/analytics/daily", async (req, res) => {
   try {
-    if (!isBookingAdminReq(req)) {
+    if (!(await isBookingAdminReq(req))) {
       return res.status(401).json({ ok: false, error: "Not logged in as booking admin" });
     }
 
@@ -794,7 +794,7 @@ router.get("/api/book/admin/analytics/daily", async (req, res) => {
 // -----------------------------
 router.get("/api/book/admin/analytics/top", async (req, res) => {
   try {
-    if (!isBookingAdminReq(req)) {
+    if (!(await isBookingAdminReq(req))) {
       return res.status(401).json({ ok: false, error: "Not logged in as booking admin" });
     }
 
@@ -847,7 +847,7 @@ router.get("/api/book/admin/analytics/top", async (req, res) => {
 // -----------------------------
 router.get("/api/book/admin/analytics/export.csv", async (req, res) => {
   try {
-    if (!isBookingAdminReq(req)) {
+    if (!(await isBookingAdminReq(req))) {
       return res.status(401).send("Not logged in as booking admin");
     }
 
