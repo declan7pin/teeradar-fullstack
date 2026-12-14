@@ -60,6 +60,7 @@ import applePurchaseRouter from "./applePurchaseRoutes.js";
 
 // ✅ NEW: Rounds router
 import roundsRouter from "./roundsRoutes.js";
+import gameScoringRouter from "./gameScoringRoutes.js";
 // ✅ NEW: Scorecards router (public)
 import scorecardsRouter from "./scorecardsRouter.js";
 // 🛰️ GPS course data
@@ -1227,6 +1228,9 @@ app.use((req, res, next) => {
 });
 // ✅ Rounds API
 app.use("/api/rounds", roundsRouter);
+
+// ✅ Game Scoring API
+app.use("/api/game-scoring", gameScoringRouter);
 
 // ✅ Scorecards API (PUBLIC – no auth)
 app.use("/api/scorecards", scorecardsRouter);
