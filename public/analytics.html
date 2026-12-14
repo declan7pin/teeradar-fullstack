@@ -523,6 +523,149 @@ nav a:hover{
   </div>
 
   <h1>Analytics dashboard</h1>
+  <!-- ADMIN NOTIFICATIONS -->
+<div class="card" style="margin:16px 0;padding:20px;">
+
+  <div class="section-title">
+    Push notifications
+  </div>
+
+  <p class="muted-note">
+    Send announcements and updates to registered
+    TeeRadar mobile devices.
+  </p>
+
+  <div style="display:grid;gap:12px;">
+
+    <label for="adminPushSecret">
+      Admin security password
+    </label>
+
+    <input
+      id="adminPushSecret"
+      type="password"
+      autocomplete="off"
+      placeholder="Enter admin action secret"
+    >
+
+    <button type="button" id="adminPushCount">
+      Check registered devices
+    </button>
+
+    <div id="adminPushRecipients" class="muted-note">
+      Recipient count not loaded.
+    </div>
+
+    <label for="adminPushTitle">
+      Notification title
+    </label>
+
+    <input
+      id="adminPushTitle"
+      type="text"
+      maxlength="80"
+      placeholder="TeeRadar – New Update"
+    >
+
+    <label for="adminPushBody">
+      Notification message
+    </label>
+
+    <textarea
+      id="adminPushBody"
+      maxlength="250"
+      rows="4"
+      placeholder="Enter your notification message..."
+      style="width:100%;box-sizing:border-box;"
+    ></textarea>
+
+    <div style="
+      padding:16px;
+      border:1px solid #8885;
+      border-radius:12px;
+      background:#8881;
+    ">
+
+      <div class="muted-note">
+        NOTIFICATION PREVIEW
+      </div>
+
+      <strong id="adminPushPreviewTitle">
+        TeeRadar
+      </strong>
+
+      <div id="adminPushPreviewBody">
+        Your notification message will appear here.
+      </div>
+
+    </div>
+
+    <div style="display:flex;gap:10px;flex-wrap:wrap;">
+
+      <button type="button" id="adminPushTest">
+        Send test to me
+      </button>
+
+      <button
+        type="button"
+        id="adminPushAll"
+        style="background:#15803d;color:white;"
+      >
+        Send to everyone
+      </button>
+
+    </div>
+
+       <div
+      id="adminPushStatus"
+      class="muted-note"
+      role="status"
+    ></div>
+
+    <!-- Session management -->
+    <div style="
+      margin-top:24px;
+      padding-top:20px;
+      border-top:1px solid #ddd;
+    ">
+
+      <h2 style="margin:0 0 10px;">
+        Session management
+      </h2>
+
+      <p style="font-size:14px;line-height:1.5;">
+        Force all existing TeeRadar sessions to expire.
+        Users will need to log in again.
+        Saved rounds, statistics, accounts and
+        subscriptions will not be deleted.
+      </p>
+
+      <button
+        id="adminLogoutAll"
+        type="button"
+        style="
+          background:#b91c1c;
+          color:white;
+          border:0;
+          border-radius:8px;
+          padding:12px 20px;
+          font-weight:600;
+          cursor:pointer;
+        "
+      >
+        Log out all users
+      </button>
+
+      <div
+        id="adminLogoutStatus"
+        role="status"
+        style="margin-top:12px;font-size:14px;"
+      ></div>
+
+    </div>
+
+  </div>
+</div>
 <p class="page-sub">Live tee-time engagement across Western Australia.</p>
 
 <!-- Analytics filters -->
@@ -900,7 +1043,58 @@ nav a:hover{
 
   <section class="card" style="margin-top:14px;">
     <div class="card-label">Registered users</div>
-    <div id="usersEmpty" class="users-empty" style="display:none;">
+
+<div style="
+  display:flex;
+  gap:10px;
+  align-items:center;
+  flex-wrap:wrap;
+  margin:10px 0 12px;
+">
+  <select id="userStateFilter" style="
+    padding:8px 10px;
+    border:1px solid #d1d5db;
+    border-radius:8px;
+    background:#fff;
+  ">
+    <option value="">All states</option>
+    <option value="WA">WA</option>
+    <option value="NSW">NSW</option>
+    <option value="VIC">VIC</option>
+    <option value="QLD">QLD</option>
+    <option value="SA">SA</option>
+    <option value="TAS">TAS</option>
+    <option value="ACT">ACT</option>
+    <option value="NT">NT</option>
+  </select>
+
+  <select id="userSortFilter" style="
+    padding:8px 10px;
+    border:1px solid #d1d5db;
+    border-radius:8px;
+    background:#fff;
+  ">
+    <option value="newest">Newest accounts</option>
+    <option value="searches_desc">Tee-time searches: high to low</option>
+    <option value="searches_asc">Tee-time searches: low to high</option>
+    <option value="bookings_desc">Booking clicks — High to low</option>
+    <option value="bookings_asc">Booking clicks — Low to high</option>
+    <option value="rounds_desc">Completed rounds — High to low</option>
+    <option value="rounds_asc">Completed rounds — Low to high</option>
+  </select>
+
+  <button
+  id="btnRefreshRegisteredUsers"
+  type="button"
+  class="secondary"
+>
+  Refresh users
+</button>
+
+<span id="userFilterCount" class="muted-note"></span>
+</div>
+
+<div id="usersEmpty" class="users-empty" style="display:none;">
       No registered users yet.
     </div>
     <div id="usersError" class="users-empty" style="display:none;color:#b91c1c;">
@@ -919,6 +1113,9 @@ nav a:hover{
 <th>Delete requested</th>
 <th>Plan</th>
 <th>Home state</th>
+<th>Tee-time searches</th>
+<th>Booking clicks</th>
+<th>Completed rounds</th>
 <th>Favourite courses</th>
 <th>Created at</th>
 <th>Last seen</th>
@@ -1405,6 +1602,77 @@ nav a:hover{
         <strong>Created at:</strong> <span id="detailCreatedAt">—</span><br>
         <strong>Last seen:</strong> <span id="detailLastSeen">—</span>
       </p>
+      <hr style="border:0;border-top:1px solid var(--border);margin:18px 0;">
+
+<div class="card-label">Account activity</div>
+
+<div
+  style="
+    display:grid;
+    grid-template-columns:repeat(auto-fit,minmax(150px,1fr));
+    gap:10px;
+    margin-top:10px;
+  "
+>
+  <div class="card">
+    <div class="card-label">Completed rounds</div>
+    <div id="detailCompletedRounds" class="card-value">—</div>
+  </div>
+
+  <div class="card">
+    <div class="card-label">Booking clicks</div>
+    <div id="detailBookingClicks" class="card-value">—</div>
+  </div>
+
+  <div class="card">
+    <div class="card-label">Unique courses clicked</div>
+    <div id="detailUniqueCourses" class="card-value">—</div>
+  </div>
+</div>
+
+<div style="margin-top:18px;">
+  <strong>Courses clicked</strong>
+
+  <div style="overflow-x:auto;margin-top:8px;">
+    <table class="users-table" style="width:100%;">
+      <thead>
+        <tr>
+          <th>Course</th>
+          <th>Clicks</th>
+          <th>Last clicked</th>
+        </tr>
+      </thead>
+      <tbody id="detailCoursesClicked">
+        <tr>
+          <td colspan="3">—</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div style="margin-top:18px;">
+  <strong>Completed rounds</strong>
+
+  <div style="overflow-x:auto;margin-top:8px;">
+    <table class="users-table" style="width:100%;">
+      <thead>
+        <tr>
+          <th>Course</th>
+          <th>Layout</th>
+          <th>State</th>
+          <th>Holes</th>
+          <th>Date</th>
+        </tr>
+      </thead>
+      <tbody id="detailCompletedRoundsList">
+        <tr>
+          <td colspan="5">—</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</div>
     </div>
   </section>
 </main>
@@ -1810,6 +2078,15 @@ function setAnalyticsDebug(message, data = null) {
   // Debug disabled
 }
 
+  function escapeHtml(value) {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#039;");
+}
+
   function setText(id, txt) {
     const el = document.getElementById(id);
     if (el) el.textContent = txt;
@@ -2173,109 +2450,280 @@ setText("metricGroupVotesWinnerRate", fmtPct(groupVoteWinnerRate));
   };
 }
 
-  async function loadRegisteredUsers() {
-    if (!enforceAdmin()) return;
+  function renderRegisteredUsers() {
+  const table = document.getElementById("usersTable");
+  const tbody = document.getElementById("usersTbody");
+  const empty = document.getElementById("usersEmpty");
 
-    const table = document.getElementById("usersTable");
-    const tbody = document.getElementById("usersTbody");
-    const empty = document.getElementById("usersEmpty");
-    const errorEl = document.getElementById("usersError");
+  const stateFilter = String(
+    document.getElementById("userStateFilter")?.value || ""
+  ).toUpperCase();
 
-    const wrapped = await fetchUsersFromAnyEndpoint();
-    if (!wrapped) {
-      if (table) table.style.display = "none";
-      if (empty) empty.style.display = "none";
-      if (errorEl) {
-        errorEl.style.display = "block";
-        errorEl.textContent =
-  "Could not load registered users. Check the app console for the exact HTTP response.";
-      }
-      computeSubscriptionMetrics();
-      return;
+  const sortFilter =
+    document.getElementById("userSortFilter")?.value || "newest";
+
+  let users = [...USERS_CACHE];
+
+  // State filter
+  if (stateFilter) {
+    users = users.filter((u) => {
+      const state = String(u.home_state || "")
+        .trim()
+        .toUpperCase();
+
+      return state === stateFilter;
+    });
+  }
+
+ // Sorting
+users.sort((a, b) => {
+  if (sortFilter === "searches_desc") {
+    return Number(b.tee_time_searches || 0) - Number(a.tee_time_searches || 0);
+  }
+
+  if (sortFilter === "searches_asc") {
+    return Number(a.tee_time_searches || 0) - Number(b.tee_time_searches || 0);
+  }
+
+  if (sortFilter === "bookings_desc") {
+    return Number(b.booking_clicks || 0) - Number(a.booking_clicks || 0);
+  }
+
+  if (sortFilter === "bookings_asc") {
+    return Number(a.booking_clicks || 0) - Number(b.booking_clicks || 0);
+  }
+
+  if (sortFilter === "rounds_desc") {
+    return Number(b.completed_rounds || 0) - Number(a.completed_rounds || 0);
+  }
+
+  if (sortFilter === "rounds_asc") {
+    return Number(a.completed_rounds || 0) - Number(b.completed_rounds || 0);
+  }
+
+  // Default = newest accounts first
+  const aDate = new Date(a.created_at || a.createdAt || 0).getTime();
+  const bDate = new Date(b.created_at || b.createdAt || 0).getTime();
+
+  return bDate - aDate;
+});
+  const countEl = document.getElementById("userFilterCount");
+
+  if (countEl) {
+    countEl.textContent =
+      users.length === USERS_CACHE.length
+        ? `${users.length} accounts`
+        : `${users.length} of ${USERS_CACHE.length} accounts`;
+  }
+
+  if (!users.length) {
+    if (table) table.style.display = "none";
+
+    if (empty) {
+      empty.style.display = "block";
+      empty.textContent = stateFilter
+        ? `No registered users found in ${stateFilter}.`
+        : "No registered users found.";
     }
 
-    const data = wrapped.data;
-    const users = data.users || data.registeredUsers || data.items || [];
-    USERS_CACHE = users;
+    return;
+  }
 
-    if (!users.length) {
-      if (table) table.style.display = "none";
-      if (empty) empty.style.display = "block";
-      if (errorEl) errorEl.style.display = "none";
-      computeSubscriptionMetrics();
-      return;
-    }
+  if (empty) empty.style.display = "none";
+  if (table) table.style.display = "table";
 
+  if (!tbody) return;
+
+  tbody.innerHTML = users.map((u) => {
+    // IMPORTANT:
+    // Store the index from the ORIGINAL USERS_CACHE.
+    // This keeps row clicking/editing working after sorting.
+    const originalIdx = USERS_CACHE.indexOf(u);
+
+    const created = u.created_at || u.createdAt || "";
+    const lastSeen = u.last_seen_at || u.lastLogin || "";
+
+    const favDisplay = favouritesToString(
+      u.favourites || u.favourite_courses
+    );
+
+    const homeState = u.home_state || "";
+    const planLabel = normalisePlanLabel(u.plan);
+
+    const fullName = u.full_name || u.fullName || "";
+    const displayName = u.display_name || u.displayName || "";
+    const nameLabel = fullName || displayName || "";
+
+    const genderRaw = String(u.gender || "").trim();
+
+    const genderLabel =
+      genderRaw === "male"
+        ? "Male"
+        : genderRaw === "female"
+        ? "Female"
+        : genderRaw === "other"
+        ? "Other"
+        : genderRaw === "prefer_not_to_answer"
+        ? "Prefer not to answer"
+        : "";
+
+    const dobRaw = u.dob || "";
+
+    const dobLabel = dobRaw
+      ? new Date(dobRaw).toLocaleDateString("en-AU")
+      : "";
+
+    const ageLabel =
+      u.age !== null && typeof u.age !== "undefined"
+        ? String(u.age)
+        : "";
+
+    const deleteRequestedRaw =
+      u.deletion_requested_at ||
+      u.deletionRequestedAt ||
+      "";
+
+    const deleteRequestedLabel = deleteRequestedRaw
+      ? new Date(deleteRequestedRaw).toLocaleString()
+      : "";
+
+    return `
+      <tr data-user-idx="${originalIdx}" style="cursor:pointer;">
+        <td>${u.id ?? ""}</td>
+
+        <td>
+          <span class="user-email-pill">
+            ${u.email ?? ""}
+          </span>
+        </td>
+
+        <td>${nameLabel}</td>
+        <td>${genderLabel}</td>
+        <td>${dobLabel}</td>
+        <td>${ageLabel}</td>
+        <td>${deleteRequestedLabel}</td>
+
+        <td data-col="plan">
+          ${planLabel}
+        </td>
+
+        <td>${homeState}</td>
+
+<td>
+  <strong>${Number(u.tee_time_searches || 0)}</strong>
+</td>
+
+<td>
+  <strong>${Number(u.booking_clicks || 0)}</strong>
+</td>
+
+<td>
+  <strong>${Number(u.completed_rounds || 0)}</strong>
+</td>
+
+        <td>${favDisplay || ""}</td>
+
+        <td>
+          ${created ? new Date(created).toLocaleString() : ""}
+        </td>
+
+        <td>
+          ${lastSeen ? new Date(lastSeen).toLocaleString() : ""}
+        </td>
+
+        <td style="white-space:nowrap;">
+          <button
+            class="edit-btn"
+            type="button"
+            data-edit-user-idx="${originalIdx}"
+          >
+            Edit
+          </button>
+
+          <button
+            class="delete-btn"
+            type="button"
+            data-delete-user-id="${u.id}"
+          >
+            Delete
+          </button>
+        </td>
+      </tr>
+    `;
+  }).join("");
+}
+
+
+async function loadRegisteredUsers() {
+  if (!enforceAdmin()) return;
+
+  const table = document.getElementById("usersTable");
+  const empty = document.getElementById("usersEmpty");
+  const errorEl = document.getElementById("usersError");
+
+  const wrapped = await fetchUsersFromAnyEndpoint();
+
+  if (!wrapped) {
+    if (table) table.style.display = "none";
     if (empty) empty.style.display = "none";
-    if (errorEl) errorEl.style.display = "none";
-    if (table) table.style.display = "table";
 
-    if (tbody) {
-      tbody.innerHTML = users.map((u, idx) => {
-        const created = u.created_at || u.createdAt || "";
-        const lastSeen = u.last_seen_at || u.lastLogin || "";
-        const favDisplay = favouritesToString(u.favourites || u.favourite_courses);
-        const homeState = u.home_state || "";
-        const planLabel = normalisePlanLabel(u.plan);
-
-                const fullName = u.full_name || u.fullName || "";
-const displayName = u.display_name || u.displayName || "";
-const nameLabel = fullName || displayName || "";
-
-const genderRaw = String(u.gender || "").trim();
-const genderLabel =
-  genderRaw === "male"
-    ? "Male"
-    : genderRaw === "female"
-    ? "Female"
-    : genderRaw === "other"
-    ? "Other"
-    : genderRaw === "prefer_not_to_answer"
-    ? "Prefer not to answer"
-    : "";
-
-const dobRaw = u.dob || "";
-const dobLabel = dobRaw ? new Date(dobRaw).toLocaleDateString("en-AU") : "";
-
-const ageLabel =
-  u.age !== null && typeof u.age !== "undefined"
-    ? String(u.age)
-    : "";
-
-const deleteRequestedRaw =
-  u.deletion_requested_at ||
-  u.deletionRequestedAt ||
-  "";
-
-const deleteRequestedLabel = deleteRequestedRaw
-  ? new Date(deleteRequestedRaw).toLocaleString()
-  : "";
-
-return `
-  <tr data-user-idx="${idx}">
-    <td>${u.id ?? ""}</td>
-    <td><span class="user-email-pill">${u.email ?? ""}</span></td>
-    <td>${nameLabel}</td>
-    <td>${genderLabel}</td>
-    <td>${dobLabel}</td>
-    <td>${ageLabel}</td>
-    <td>${deleteRequestedLabel}</td>
-    <td data-col="plan">${planLabel}</td>
-    <td>${homeState}</td>
-    <td>${favDisplay || ""}</td>
-    <td>${created ? new Date(created).toLocaleString() : ""}</td>
-    <td>${lastSeen ? new Date(lastSeen).toLocaleString() : ""}</td>
-    <td style="white-space:nowrap;">
-      <button class="edit-btn" type="button" data-edit-user-idx="${idx}">Edit</button>
-      <button class="delete-btn" type="button" data-delete-user-id="${u.id}">Delete</button>
-    </td>
-  </tr>
-`;
-      }).join("");
+    if (errorEl) {
+      errorEl.style.display = "block";
+      errorEl.textContent =
+        "Could not load registered users. Check the app console for the exact HTTP response.";
     }
 
     computeSubscriptionMetrics();
+    return;
   }
+
+  const data = wrapped.data;
+
+  USERS_CACHE =
+    data.users ||
+    data.registeredUsers ||
+    data.items ||
+    [];
+
+  if (errorEl) {
+    errorEl.style.display = "none";
+  }
+
+  renderRegisteredUsers();
+
+  computeSubscriptionMetrics();
+}
+// Registered user filters
+document
+  .getElementById("userStateFilter")
+  ?.addEventListener("change", renderRegisteredUsers);
+
+document
+  .getElementById("userSortFilter")
+  ?.addEventListener("change", renderRegisteredUsers);
+
+// Registered users manual refresh
+document
+  .getElementById("btnRefreshRegisteredUsers")
+  ?.addEventListener("click", async (event) => {
+    const btn = event.currentTarget;
+
+    if (btn.disabled) return;
+
+    const originalText = btn.textContent;
+
+    btn.disabled = true;
+    btn.textContent = "Refreshing…";
+
+    try {
+      await loadRegisteredUsers();
+    } catch (err) {
+      console.error("Registered users refresh failed:", err);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = originalText;
+    }
+  });
   async function patchRegisteredUser(id, payload) {
     const res = await fetch(`${API_BASE}/api/analytics/users/${id}`, {
       method: "PATCH",
@@ -2347,78 +2795,433 @@ async function deleteRegisteredUserById(id) {
     }
   }
 
-function showUserDetails(u) {
+async function showUserDetails(u) {
   const card = document.getElementById("userDetailCard");
-  if (!card) return;
+  if (!card || !u) return;
 
   card.style.display = "block";
 
+  // --------------------------------------------------
+  // BASIC ACCOUNT DETAILS
+  // --------------------------------------------------
+
   setText("detailEmail", u.email ?? "—");
+  setText("detailFullName", u.full_name || u.fullName || "—");
+  setText("detailDisplayName", u.display_name || u.displayName || "—");
 
-setText("detailFullName", u.full_name || u.fullName || "—");
-setText("detailDisplayName", u.display_name || u.displayName || "—");
+  const genderRaw = String(u.gender || "").trim();
 
-const genderRaw = String(u.gender || "").trim();
-const genderLabel =
-  genderRaw === "male"
-    ? "Male"
-    : genderRaw === "female"
-    ? "Female"
-    : genderRaw === "other"
-    ? "Other"
-    : genderRaw === "prefer_not_to_answer"
-    ? "Prefer not to answer"
-    : "—";
+  const genderLabel =
+    genderRaw === "male"
+      ? "Male"
+      : genderRaw === "female"
+      ? "Female"
+      : genderRaw === "other"
+      ? "Other"
+      : genderRaw === "prefer_not_to_answer"
+      ? "Prefer not to answer"
+      : "—";
 
-setText("detailGender", genderLabel);
+  setText("detailGender", genderLabel);
 
-const dobRaw = u.dob || "";
-setText("detailDob", dobRaw ? new Date(dobRaw).toLocaleDateString("en-AU") : "—");
-
-setText(
-  "detailAge",
-  u.age !== null && typeof u.age !== "undefined" ? String(u.age) : "—"
-);
-
-const deleteRequestedRaw =
-  u.deletion_requested_at ||
-  u.deletionRequestedAt ||
-  "";
-
-setText(
-  "detailDeleteRequested",
-  deleteRequestedRaw ? new Date(deleteRequestedRaw).toLocaleString() : "—"
-);
-
-setText("detailPlan", normalisePlanLabel(u.plan));
-  setText("detailHomeState", u.home_state ?? "—");
-  setText("detailHomeCourse", u.home_course ?? "—");
-
-  const favs = favouritesToString(u.favourites || u.favourite_courses);
-  setText("detailFavs", favs || "—");
-
-  // Alert settings (only if your backend returns them; otherwise show —)
-  const days = u.alert_days ?? u.days ?? u.alertDays ?? null;
-  const timeRange = u.alert_time_range ?? u.time_range ?? u.alertTimeRange ?? null;
-  const holes = u.alert_holes ?? u.holes ?? u.alertHoles ?? null;
-  const players = u.alert_players ?? u.players ?? u.alertPlayers ?? null;
+  const dobRaw = u.dob || "";
 
   setText(
-  "detailDays",
-  Array.isArray(days) ? (days.length ? days.join(", ") : "—") : (days != null && String(days).trim() !== "" ? String(days) : "—")
-);
-  setText("detailTimeRange", timeRange != null ? String(timeRange) : "—");
-  setText("detailHoles", holes != null ? String(holes) : "—");
-  setText("detailPlayers", players != null ? String(players) : "—");
+    "detailDob",
+    dobRaw
+      ? new Date(dobRaw).toLocaleDateString("en-AU")
+      : "—"
+  );
 
-  const created = u.created_at || u.createdAt || "";
-  const lastSeen = u.last_seen_at || u.lastLogin || u.last_seen || "";
+  setText(
+    "detailAge",
+    u.age !== null && typeof u.age !== "undefined"
+      ? String(u.age)
+      : "—"
+  );
 
-  setText("detailCreatedAt", created ? new Date(created).toLocaleString() : "—");
-  setText("detailLastSeen", lastSeen ? new Date(lastSeen).toLocaleString() : "—");
+  const deleteRequestedRaw =
+    u.deletion_requested_at ||
+    u.deletionRequestedAt ||
+    "";
 
-  // scroll to the details card on mobile
-  card.scrollIntoView({ behavior: "smooth", block: "start" });
+  setText(
+    "detailDeleteRequested",
+    deleteRequestedRaw
+      ? new Date(deleteRequestedRaw).toLocaleString()
+      : "—"
+  );
+
+  setText(
+    "detailPlan",
+    normalisePlanLabel(u.plan)
+  );
+
+  setText(
+    "detailHomeState",
+    u.home_state ?? "—"
+  );
+
+  setText(
+    "detailHomeCourse",
+    u.home_course ?? "—"
+  );
+
+  const favs = favouritesToString(
+    u.favourites ||
+    u.favourite_courses
+  );
+
+  setText(
+    "detailFavs",
+    favs || "—"
+  );
+
+  // --------------------------------------------------
+  // ALERT SETTINGS
+  // --------------------------------------------------
+
+  const days =
+    u.alert_days ??
+    u.days ??
+    u.alertDays ??
+    null;
+
+  const timeRange =
+    u.alert_time_range ??
+    u.time_range ??
+    u.alertTimeRange ??
+    null;
+
+  const holes =
+    u.alert_holes ??
+    u.holes ??
+    u.alertHoles ??
+    null;
+
+  const players =
+    u.alert_players ??
+    u.players ??
+    u.alertPlayers ??
+    null;
+
+  setText(
+    "detailDays",
+    Array.isArray(days)
+      ? (days.length ? days.join(", ") : "—")
+      : (
+          days != null &&
+          String(days).trim() !== ""
+            ? String(days)
+            : "—"
+        )
+  );
+
+  setText(
+    "detailTimeRange",
+    timeRange != null &&
+    String(timeRange).trim() !== ""
+      ? String(timeRange)
+      : "—"
+  );
+
+  setText(
+    "detailHoles",
+    holes != null &&
+    String(holes).trim() !== ""
+      ? String(holes)
+      : "—"
+  );
+
+  setText(
+    "detailPlayers",
+    players != null &&
+    String(players).trim() !== ""
+      ? String(players)
+      : "—"
+  );
+
+  const created =
+    u.created_at ||
+    u.createdAt ||
+    "";
+
+  const lastSeen =
+    u.last_seen_at ||
+    u.lastLogin ||
+    u.last_seen ||
+    "";
+
+  setText(
+    "detailCreatedAt",
+    created
+      ? new Date(created).toLocaleString()
+      : "—"
+  );
+
+  setText(
+    "detailLastSeen",
+    lastSeen
+      ? new Date(lastSeen).toLocaleString()
+      : "—"
+  );
+
+  // --------------------------------------------------
+  // ACTIVITY PLACEHOLDERS
+  // --------------------------------------------------
+
+  setText(
+    "detailCompletedRounds",
+    Number(u.completed_rounds || 0)
+  );
+
+  setText(
+    "detailBookingClicks",
+    Number(u.booking_clicks || 0)
+  );
+
+  setText(
+    "detailUniqueCourses",
+    "Loading..."
+  );
+
+  const coursesBody =
+    document.getElementById(
+      "detailCoursesClicked"
+    );
+
+  const roundsBody =
+    document.getElementById(
+      "detailCompletedRoundsList"
+    );
+
+  if (coursesBody) {
+    coursesBody.innerHTML = `
+      <tr>
+        <td colspan="3">Loading...</td>
+      </tr>
+    `;
+  }
+
+  if (roundsBody) {
+    roundsBody.innerHTML = `
+      <tr>
+        <td colspan="5">Loading...</td>
+      </tr>
+    `;
+  }
+
+  // Show immediately before waiting for activity API
+  card.scrollIntoView({
+    behavior: "smooth",
+    block: "start"
+  });
+
+  // --------------------------------------------------
+  // LOAD ACCOUNT ACTIVITY
+  // --------------------------------------------------
+
+  try {
+    const res = await fetch(
+      `${API_BASE}/api/analytics/users/${u.id}/activity`,
+      {
+        headers: getAuthHeaders(),
+        credentials: "include"
+      }
+    );
+
+    const data = await res.json();
+
+    if (!res.ok || !data?.ok) {
+      throw new Error(
+        data?.error ||
+        `HTTP ${res.status}`
+      );
+    }
+
+    const summary =
+      data.summary || {};
+
+    setText(
+      "detailCompletedRounds",
+      Number(
+        summary.completed_rounds || 0
+      )
+    );
+
+    setText(
+      "detailBookingClicks",
+      Number(
+        summary.total_course_clicks || 0
+      )
+    );
+
+    setText(
+      "detailUniqueCourses",
+      Number(
+        summary.unique_courses_clicked || 0
+      )
+    );
+
+    // ------------------------------------------------
+    // COURSES CLICKED
+    // ------------------------------------------------
+
+    const courses =
+      Array.isArray(data.coursesClicked)
+        ? data.coursesClicked
+        : [];
+
+    if (coursesBody) {
+      if (!courses.length) {
+        coursesBody.innerHTML = `
+          <tr>
+            <td colspan="3">
+              No tracked course clicks yet.
+            </td>
+          </tr>
+        `;
+      } else {
+        coursesBody.innerHTML =
+          courses
+            .map((row) => {
+              const lastClicked =
+                row.last_clicked_at
+                  ? new Date(
+                      row.last_clicked_at
+                    ).toLocaleString(
+                      "en-AU"
+                    )
+                  : "—";
+
+              return `
+                <tr>
+                  <td>${escapeHtml(
+                    row.course || "—"
+                  )}</td>
+
+                  <td>
+                    ${Number(
+                      row.clicks || 0
+                    )}
+                  </td>
+
+                  <td>
+                    ${escapeHtml(
+                      lastClicked
+                    )}
+                  </td>
+                </tr>
+              `;
+            })
+            .join("");
+      }
+    }
+
+    // ------------------------------------------------
+    // COMPLETED ROUNDS
+    // ------------------------------------------------
+
+    const rounds =
+      Array.isArray(data.completedRounds)
+        ? data.completedRounds
+        : [];
+
+    if (roundsBody) {
+      if (!rounds.length) {
+        roundsBody.innerHTML = `
+          <tr>
+            <td colspan="5">
+              No completed rounds.
+            </td>
+          </tr>
+        `;
+      } else {
+        roundsBody.innerHTML =
+          rounds
+            .map((round) => {
+              const date =
+                round.created_at
+                  ? new Date(
+                      round.created_at
+                    ).toLocaleDateString(
+                      "en-AU"
+                    )
+                  : "—";
+
+              return `
+                <tr>
+                  <td>
+                    ${escapeHtml(
+                      round.course || "—"
+                    )}
+                  </td>
+
+                  <td>
+                    ${escapeHtml(
+                      round.layout || "—"
+                    )}
+                  </td>
+
+                  <td>
+                    ${escapeHtml(
+                      round.state || "—"
+                    )}
+                  </td>
+
+                  <td>
+                    ${Number(
+                      round.holes || 0
+                    )}
+                  </td>
+
+                  <td>
+                    ${escapeHtml(date)}
+                  </td>
+                </tr>
+              `;
+            })
+            .join("");
+      }
+    }
+
+  } catch (err) {
+    console.error(
+      "User activity load failed:",
+      err
+    );
+
+    setText(
+      "detailUniqueCourses",
+      "—"
+    );
+
+    if (coursesBody) {
+      coursesBody.innerHTML = `
+        <tr>
+          <td
+            colspan="3"
+            style="color:#b91c1c;"
+          >
+            Could not load course activity.
+          </td>
+        </tr>
+      `;
+    }
+
+    if (roundsBody) {
+      roundsBody.innerHTML = `
+        <tr>
+          <td
+            colspan="5"
+            style="color:#b91c1c;"
+          >
+            Could not load completed rounds.
+          </td>
+        </tr>
+      `;
+    }
+  }
 }
 
 // Delegate click for any row in the users table
@@ -5030,6 +5833,309 @@ try {
 }
   }, 1500);
 });
+</script>
+
+  <script>
+(function () {
+
+  const el = id => document.getElementById(id);
+
+  const title = el("adminPushTitle");
+  const body = el("adminPushBody");
+  const secret = el("adminPushSecret");
+  const status = el("adminPushStatus");
+
+    const countButton = el("adminPushCount");
+  const testButton = el("adminPushTest");
+  const allButton = el("adminPushAll");
+
+  const logoutButton = el("adminLogoutAll");
+  const logoutStatus = el("adminLogoutStatus");
+
+  if (!title || !body || !secret) return;
+
+  function updatePreview() {
+    el("adminPushPreviewTitle").textContent =
+      title.value.trim() || "TeeRadar";
+
+    el("adminPushPreviewBody").textContent =
+      body.value.trim() ||
+      "Your notification message will appear here.";
+  }
+
+  title.addEventListener("input", updatePreview);
+  body.addEventListener("input", updatePreview);
+
+  function adminHeaders() {
+
+    const tokenKeys = [
+      "teeradar_jwt",
+      "teeradar_token",
+      "token",
+      "authToken",
+      "jwt",
+      "access_token"
+    ];
+
+    let token = "";
+
+    for (const key of tokenKeys) {
+      const value = localStorage.getItem(key);
+
+      if (value && value.trim().length > 10) {
+        token = value.trim();
+        break;
+      }
+    }
+
+    if (!token) {
+      throw new Error(
+        "Please log into your administrator account."
+      );
+    }
+
+    if (!secret.value.trim()) {
+      throw new Error(
+        "Enter your admin security password."
+      );
+    }
+
+    return {
+      "Content-Type": "application/json",
+      "Authorization": "Bearer " + token,
+      "x-admin-action-secret": secret.value.trim()
+    };
+  }
+
+  async function request(path, options = {}) {
+
+    const response = await fetch(
+  new URL(path, "https://teeradar.com.au").href, {
+      ...options,
+      cache: "no-store",
+      headers: adminHeaders()
+    });
+
+    const data = await response.json();
+
+    if (!response.ok || !data.ok) {
+      throw new Error(
+        data.error || "Request failed."
+      );
+    }
+
+    return data;
+  }
+
+    function setBusy(busy) {
+    countButton.disabled = busy;
+    testButton.disabled = busy;
+    allButton.disabled = busy;
+
+    if (logoutButton) {
+      logoutButton.disabled = busy;
+    }
+  }
+  async function loadRecipients() {
+
+    setBusy(true);
+    status.textContent = "Checking registered devices...";
+
+    try {
+
+      const data = await request(
+        "/api/push/admin/recipients"
+      );
+
+      el("adminPushRecipients").textContent =
+        data.users + " registered users • " +
+        data.devices + " registered devices";
+
+      status.textContent = "Recipient count updated.";
+
+    } catch (err) {
+
+      status.textContent = "Error: " + err.message;
+
+    } finally {
+
+      setBusy(false);
+
+    }
+  }
+
+  async function sendNotification(mode) {
+
+    const notificationTitle = title.value.trim();
+    const notificationBody = body.value.trim();
+
+    if (!notificationTitle || !notificationBody) {
+
+      status.textContent =
+        "Enter a notification title and message.";
+
+      return;
+    }
+
+    if (mode === "all") {
+
+      const confirmed = window.confirm(
+        "Send this notification to ALL registered " +
+        "TeeRadar mobile users?\n\n" +
+        notificationTitle + "\n\n" +
+        notificationBody
+      );
+
+      if (!confirmed) return;
+
+    } else {
+
+      const confirmed = window.confirm(
+        "Send a test notification to your account?"
+      );
+
+      if (!confirmed) return;
+    }
+
+    setBusy(true);
+
+    status.textContent =
+      mode === "test"
+        ? "Sending test notification..."
+        : "Sending broadcast notification...";
+
+    try {
+
+      const result = await request(
+        "/api/push/admin/broadcast",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            title: notificationTitle,
+            body: notificationBody,
+            mode,
+            confirm: mode === "all"
+          })
+        }
+      );
+
+      status.textContent =
+        "Send completed. " +
+        "Users targeted: " + result.recipients +
+        " | Accepted by Firebase: " + result.sent +
+        " | Invalid tokens removed: " + result.removed +
+        " | Users with no successful send: " +
+        result.failedUsers;
+
+    } catch (err) {
+
+      status.textContent =
+        "Send failed or outcome unknown: " +
+        err.message +
+        ". Check before retrying.";
+
+    } finally {
+
+      setBusy(false);
+
+    }
+  }
+
+    // ============================================================
+  // ADMIN - FORCE LOGOUT ALL USERS
+  // ============================================================
+
+  async function logoutAllUsers() {
+
+    if (!secret.value.trim()) {
+      logoutStatus.textContent =
+        "Enter your admin security password above.";
+      return;
+    }
+
+    const confirmed = window.confirm(
+      "WARNING: This will invalidate all existing " +
+      "TeeRadar user sessions, including your own.\n\n" +
+      "Users will need to log in again.\n\n" +
+      "Saved rounds, statistics and accounts " +
+      "will not be deleted.\n\n" +
+      "Do not perform this action while users " +
+      "are actively scoring rounds.\n\n" +
+      "Do you want to continue?"
+    );
+
+    if (!confirmed) return;
+
+    setBusy(true);
+
+    logoutStatus.textContent =
+      "Invalidating existing user sessions...";
+
+    try {
+
+      const result = await request(
+        "/api/push/admin/logout-all",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            confirm: "LOG OUT ALL USERS"
+          })
+        }
+      );
+
+      logoutStatus.textContent =
+        "Global logout successful. " +
+        result.refreshSessionsRevoked +
+        " refresh sessions revoked.";
+
+      secret.value = "";
+
+      alert(
+        "Global logout successful.\n\n" +
+        "Refresh sessions revoked: " +
+        result.refreshSessionsRevoked +
+        "\n\nPlease log in again."
+      );
+
+      window.location.replace("/index.html");
+
+    } catch (error) {
+
+      logoutStatus.textContent =
+        "Logout failed or outcome unknown: " +
+        error.message +
+        ". Verify the session version before retrying.";
+
+      setBusy(false);
+
+    }
+  }
+
+  if (logoutButton && logoutStatus) {
+    logoutButton.addEventListener(
+      "click", logoutAllUsers
+    );
+  }
+
+  countButton.addEventListener(
+    "click", loadRecipients
+  );
+
+  testButton.addEventListener(
+    "click", () => sendNotification("test")
+  );
+
+  allButton.addEventListener(
+    "click", () => sendNotification("all")
+  );
+
+  window.addEventListener("pagehide", () => {
+    secret.value = "";
+  });
+
+  updatePreview();
+
+})();
 </script>
 
 </body>
