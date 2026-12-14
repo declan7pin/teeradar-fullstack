@@ -3258,13 +3258,90 @@ const API_BASE = "https://teeradar.com.au";
 
 let teeradarRefreshPromise = null;
 
+  let teeradarLogoutInProgress = false;
+
+async function teeradarForceLocalLogout(expectedToken) {
+  if (teeradarLogoutInProgress) return;
+
+  // Do not clear a newer login session.
+  if (
+    expectedToken &&
+    localStorage.getItem("teeradar_jwt") !== expectedToken
+  ) {
+    return;
+  }
+
+  teeradarLogoutInProgress = true;
+
+  // Clear authentication only.
+  // Preserve saved preferences and round data.
+  [
+    "teeradar_user_email",
+    "teeradar_email",
+    "teeradar_jwt",
+    "teeradar_token",
+    "token",
+    "authToken",
+    "jwt",
+    "access_token",
+    "teeradar_last_auth"
+  ].forEach(key => localStorage.removeItem(key));
+
+  const capacitor = window.Capacitor;
+
+  if (capacitor?.isNativePlatform?.()) {
+    try {
+      const biometricPlugin =
+        capacitor.Plugins?.TeeRadarBiometric ||
+        capacitor.registerPlugin?.("TeeRadarBiometric");
+
+      if (biometricPlugin?.deleteRefreshToken) {
+        await biometricPlugin.deleteRefreshToken();
+      }
+    } catch (error) {
+      console.warn(
+        "TeeRadar: Secure refresh token deletion failed.",
+        error
+      );
+    }
+
+    try {
+      const Watch =
+        capacitor.Plugins?.TeeRadarWatch;
+
+      if (Watch?.clearAuthToken) {
+        await Watch.clearAuthToken();
+      }
+    } catch (error) {
+      console.warn(
+        "TeeRadar: Native Watch logout failed.",
+        error
+      );
+    }
+  }
+
+  alert(
+    "Your TeeRadar session has expired. " +
+    "Please log in again to continue."
+  );
+
+  window.location.replace("/index.html");
+}
+
 async function teeradarRefreshAuthToken() {
   if (teeradarRefreshPromise) {
     return teeradarRefreshPromise;
   }
 
   teeradarRefreshPromise = (async () => {
-    const capacitor = window.Capacitor;
+  const capacitor = window.Capacitor;
+
+  const originalToken =
+    localStorage.getItem("teeradar_jwt");
+
+  if (!originalToken || teeradarLogoutInProgress) {
+    return false;
+  }
 
     if (!capacitor?.isNativePlatform?.()) {
       return false;
@@ -3300,6 +3377,21 @@ async function teeradarRefreshAuthToken() {
     );
 
     const data = await response.json();
+
+    if (
+  teeradarLogoutInProgress ||
+  localStorage.getItem("teeradar_jwt") !== originalToken
+) {
+  return false;
+}
+
+if (
+  response.status === 401 &&
+  data?.code === "REFRESH_SESSION_INVALID"
+) {
+  await teeradarForceLocalLogout(originalToken);
+  return false;
+}
 
     if (!response.ok || !data?.ok ||
         !data.token || !data.refreshToken) {
