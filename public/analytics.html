@@ -616,11 +616,53 @@ nav a:hover{
 
     </div>
 
-    <div
+       <div
       id="adminPushStatus"
       class="muted-note"
       role="status"
     ></div>
+
+    <!-- Session management -->
+    <div style="
+      margin-top:24px;
+      padding-top:20px;
+      border-top:1px solid #ddd;
+    ">
+
+      <h2 style="margin:0 0 10px;">
+        Session management
+      </h2>
+
+      <p style="font-size:14px;line-height:1.5;">
+        Force all existing TeeRadar sessions to expire.
+        Users will need to log in again.
+        Saved rounds, statistics, accounts and
+        subscriptions will not be deleted.
+      </p>
+
+      <button
+        id="adminLogoutAll"
+        type="button"
+        style="
+          background:#b91c1c;
+          color:white;
+          border:0;
+          border-radius:8px;
+          padding:12px 20px;
+          font-weight:600;
+          cursor:pointer;
+        "
+      >
+        Log out all users
+      </button>
+
+      <div
+        id="adminLogoutStatus"
+        role="status"
+        style="margin-top:12px;font-size:14px;"
+      ></div>
+
+    </div>
 
   </div>
 </div>
@@ -5803,9 +5845,12 @@ try {
   const secret = el("adminPushSecret");
   const status = el("adminPushStatus");
 
-  const countButton = el("adminPushCount");
+    const countButton = el("adminPushCount");
   const testButton = el("adminPushTest");
   const allButton = el("adminPushAll");
+
+  const logoutButton = el("adminLogoutAll");
+  const logoutStatus = el("adminLogoutStatus");
 
   if (!title || !body || !secret) return;
 
@@ -5882,12 +5927,15 @@ try {
     return data;
   }
 
-  function setBusy(busy) {
+    function setBusy(busy) {
     countButton.disabled = busy;
     testButton.disabled = busy;
     allButton.disabled = busy;
-  }
 
+    if (logoutButton) {
+      logoutButton.disabled = busy;
+    }
+  }
   async function loadRecipients() {
 
     setBusy(true);
@@ -5991,6 +6039,82 @@ try {
       setBusy(false);
 
     }
+  }
+
+    // ============================================================
+  // ADMIN - FORCE LOGOUT ALL USERS
+  // ============================================================
+
+  async function logoutAllUsers() {
+
+    if (!secret.value.trim()) {
+      logoutStatus.textContent =
+        "Enter your admin security password above.";
+      return;
+    }
+
+    const confirmed = window.confirm(
+      "WARNING: This will invalidate all existing " +
+      "TeeRadar user sessions, including your own.\n\n" +
+      "Users will need to log in again.\n\n" +
+      "Saved rounds, statistics and accounts " +
+      "will not be deleted.\n\n" +
+      "Do not perform this action while users " +
+      "are actively scoring rounds.\n\n" +
+      "Do you want to continue?"
+    );
+
+    if (!confirmed) return;
+
+    setBusy(true);
+
+    logoutStatus.textContent =
+      "Invalidating existing user sessions...";
+
+    try {
+
+      const result = await request(
+        "/api/push/admin/logout-all",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            confirm: "LOG OUT ALL USERS"
+          })
+        }
+      );
+
+      logoutStatus.textContent =
+        "Global logout successful. " +
+        result.refreshSessionsRevoked +
+        " refresh sessions revoked.";
+
+      secret.value = "";
+
+      alert(
+        "Global logout successful.\n\n" +
+        "Refresh sessions revoked: " +
+        result.refreshSessionsRevoked +
+        "\n\nPlease log in again."
+      );
+
+      window.location.replace("/index.html");
+
+    } catch (error) {
+
+      logoutStatus.textContent =
+        "Logout failed or outcome unknown: " +
+        error.message +
+        ". Verify the session version before retrying.";
+
+      setBusy(false);
+
+    }
+  }
+
+  if (logoutButton && logoutStatus) {
+    logoutButton.addEventListener(
+      "click", logoutAllUsers
+    );
   }
 
   countButton.addEventListener(
