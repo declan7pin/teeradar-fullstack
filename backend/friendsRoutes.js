@@ -347,86 +347,125 @@ router.get("/live-rounds", async (req, res) => {
           )
       ),
 
-      round_progress AS (
-        SELECT
-          r.id AS round_id,
-          r.user_id AS friend_user_id,
-          r.course,
-          r.layout,
-          r.state,
-          r.holes,
-          r.created_at,
+      round_players AS (
+  SELECT
+    r.id AS round_id,
+    r.user_id AS player_user_id,
+    1 AS player_number
+  FROM rounds r
+  WHERE r.linked_master_round_id IS NULL
 
-          COUNT(
-            CASE
-              WHEN rh.strokes IS NOT NULL
-              THEN 1
-            END
-          )::int AS holes_played,
+  UNION
 
-          COALESCE(
-            SUM(
-              CASE
-                WHEN rh.strokes IS NOT NULL
-                THEN rh.strokes
-                ELSE 0
-              END
-            ),
-            0
-          )::int AS total_strokes,
+  SELECT
+    rp.round_id,
+    rp.user_id AS player_user_id,
+    rp.player_number
+  FROM round_participants rp
+  JOIN rounds r
+    ON r.id = rp.round_id
+  WHERE r.linked_master_round_id IS NULL
+    AND rp.user_id IS NOT NULL
+    AND rp.player_number BETWEEN 1 AND 4
+    AND rp.user_id <> r.user_id
+),
 
-          COALESCE(
-            SUM(
-              CASE
-                WHEN rh.strokes IS NOT NULL
-                  AND rh.par IS NOT NULL
-                THEN rh.par
-                ELSE 0
-              END
-            ),
-            0
-          )::int AS played_par,
+player_holes AS (
+  SELECT
+    r.id AS round_id,
+    p.player_user_id AS friend_user_id,
+    r.course,
+    r.layout,
+    r.state,
+    r.holes,
+    r.created_at,
+    rh.hole_number,
+    rh.par,
 
-          MAX(
-            CASE
-              WHEN rh.strokes IS NOT NULL
-              THEN rh.hole_number
-              ELSE NULL
-            END
-          )::int AS last_completed_hole,
+    CASE
+      WHEN p.player_number = 1 THEN
+        COALESCE(
+          (rh.strokes_by_player ->> '1')::int,
+          rh.strokes
+        )
+      ELSE
+        (rh.strokes_by_player ->> p.player_number::text)::int
+    END AS player_strokes,
 
-          COALESCE(
-            SUM(
-              CASE
-                WHEN rh.strokes IS NOT NULL
-                  AND rh.putts IS NOT NULL
-                THEN rh.putts
-                ELSE 0
-              END
-            ),
-            0
-          )::int AS total_putts
+    CASE
+      WHEN p.player_number = 1 THEN
+        COALESCE(
+          (rh.putts_by_player ->> '1')::int,
+          rh.putts
+        )
+      ELSE
+        (rh.putts_by_player ->> p.player_number::text)::int
+    END AS player_putts
 
-        FROM rounds r
+  FROM rounds r
 
-        JOIN accepted_friends af
-          ON af.friend_user_id = r.user_id
+  JOIN round_players p
+    ON p.round_id = r.id
 
-        LEFT JOIN round_holes rh
-          ON rh.round_id = r.id
+  JOIN accepted_friends af
+    ON af.friend_user_id = p.player_user_id
 
-        WHERE r.created_at >= NOW() - INTERVAL '10 hours'
-        AND r.finished_at IS NULL
+  LEFT JOIN round_holes rh
+    ON rh.round_id = r.id
 
-GROUP BY
-          r.id,
-          r.user_id,
-          r.course,
-          r.layout,
-          r.state,
-          r.holes,
-          r.created_at
-      )
+  WHERE r.created_at >= NOW() - INTERVAL '10 hours'
+    AND r.finished_at IS NULL
+    AND r.linked_master_round_id IS NULL
+),
+
+round_progress AS (
+  SELECT
+    round_id,
+    friend_user_id,
+    course,
+    layout,
+    state,
+    holes,
+    created_at,
+
+    COUNT(*) FILTER (
+      WHERE player_strokes > 0
+    )::int AS holes_played,
+
+    COALESCE(
+      SUM(player_strokes) FILTER (
+        WHERE player_strokes > 0
+      ), 0
+    )::int AS total_strokes,
+
+    COALESCE(
+      SUM(par) FILTER (
+        WHERE player_strokes > 0
+      ), 0
+    )::int AS played_par,
+
+    MAX(hole_number) FILTER (
+      WHERE player_strokes > 0
+    )::int AS last_completed_hole,
+
+    COALESCE(
+      SUM(player_putts) FILTER (
+        WHERE player_strokes > 0
+          AND player_putts >= 0
+      ), 0
+    )::int AS total_putts
+
+  FROM player_holes
+
+  GROUP BY
+    round_id,
+    friend_user_id,
+    course,
+    layout,
+    state,
+    holes,
+    created_at
+)
 
       SELECT
         rp.round_id,
