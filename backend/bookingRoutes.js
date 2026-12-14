@@ -9,6 +9,7 @@ import jwt from "jsonwebtoken";
 import Stripe from "stripe";
 import { createRoundWithSeededHoles } from "./roundsRoutes.js";
 import { sendMobilePushToEmail } from "./pushRoutes.js";
+import { verifySessionToken } from "./sessionControl.js";
 
 const STRIPE_SECRET_KEY = (process.env.STRIPE_SECRET_KEY || "").trim();
 
@@ -356,7 +357,7 @@ async function getAuthedUserFromReq(req) {
 
     if (!token || !JWT_SECRET_FALLBACK) return null;
 
-    const decoded = jwt.verify(token, JWT_SECRET_FALLBACK);
+    const decoded = await verifySessionToken(token);
     const email = String(decoded?.email || decoded?.user?.email || "").trim().toLowerCase();
     if (!email) return null;
 
@@ -550,7 +551,7 @@ async function requireCourseAdminOrManager(req, res, next) {
 
     if (userToken && userSecret) {
       try {
-        const u = jwt.verify(userToken, userSecret);
+        const u = await verifySessionToken(userToken);
 
         // accept either role field
         const role = String(u?.role || u?.user?.role || "").toLowerCase();
@@ -1035,8 +1036,7 @@ function baseCookieOpts(req) {
     path: "/",
   };
 }
-
-function requirePlatformAdmin(req, res, next) {
+async function requirePlatformAdmin(req, res, next) {
   if (!ADMIN_SECRET) {
     return res.status(500).json({ ok: false, error: "BOOKING_ADMIN_SECRET not set" });
   }
@@ -1061,7 +1061,7 @@ function requirePlatformAdmin(req, res, next) {
       const secret = (JWT_SECRET_FALLBACK || "").trim();
 
       if (secret) {
-        const decoded = jwt.verify(bearer, secret);
+        const decoded = await verifySessionToken(bearer);
 
         const adminEmail = String(process.env.ADMIN_EMAIL || "declan7pin@gmail.com")
           .trim()
