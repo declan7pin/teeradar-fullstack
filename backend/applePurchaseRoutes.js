@@ -2,6 +2,7 @@
 
 import express from "express";
 import jwt from "jsonwebtoken";
+import { requireAuth } from "./auth.js";
 
 import {
   Environment,
@@ -119,54 +120,6 @@ function normalizeEmail(value) {
   return String(value || "")
     .trim()
     .toLowerCase();
-}
-
-function getJwtSecret() {
-  return (
-    process.env.JWT_SECRET ||
-    process.env.AUTH_JWT_SECRET ||
-    process.env.AUTH_SECRET ||
-    ""
-  );
-}
-
-function getEmailFromRequest(req) {
-  const suppliedEmail = normalizeEmail(
-    req.body?.email || req.query?.email
-  );
-
-  const authHeader = String(
-    req.headers.authorization || ""
-  );
-
-  const match = authHeader.match(/^Bearer\s+(.+)$/i);
-  const token = match ? match[1].trim() : "";
-
-  if (!token) {
-    return suppliedEmail;
-  }
-
-  const secret = getJwtSecret();
-
-  try {
-    const payload = secret
-      ? jwt.verify(token, secret)
-      : jwt.decode(token);
-
-    const tokenEmail = normalizeEmail(
-      payload?.email ||
-      payload?.userEmail ||
-      payload?.sub
-    );
-
-    /*
-      When a token contains an email, use it rather than trusting
-      an arbitrary email supplied in the body.
-    */
-    return tokenEmail || suppliedEmail;
-  } catch {
-    return suppliedEmail;
-  }
 }
 
 function appleDateToIso(value) {
@@ -558,14 +511,14 @@ function inferCancelAtPeriodEnd(
     "signedTransactionInfo": "eyJ..."
   }
 */
-router.post("/verify", async (req, res) => {
+router.post("/verify", requireAuth, async (req, res) => {
   try {
-    const email = getEmailFromRequest(req);
+    const email = normalizeEmail(req.user?.email);
 
     if (!email) {
-      return res.status(400).json({
+      return res.status(401).json({
         ok: false,
-        error: "email_required",
+        error: "authentication_required",
       });
     }
 
