@@ -23,6 +23,14 @@ import bookingViewsRouter from "./bookingViews.js";
 import bookingAnalyticsRouter from "./bookingAnalyticsRoutes.js";
 import { ensureBookingAddonsSchema } from "./bookingMigrate.js";
 import { ensureScorecardCoursesSchema } from "./scorecardCourseMigrate.js"; // ✅ ADD
+import { seedWaScorecards } from "./seedWaScorecards.js";
+import { seedNtScorecards } from "./seedNtScorecards.js";
+import { seedQldScorecards } from "./seedQldScorecards.js";
+import { seedNswScorecards } from "./seedNswScorecards.js";
+import { seedVicScorecards } from "./seedVicScorecards.js";
+import { seedSaScorecards } from "./seedSaScorecards.js";
+import { seedTasScorecards } from "./seedTasScorecards.js";
+import { seedActScorecards } from "./seedActScorecards.js";
 import analyticsRouter, { backfillAnalyticsDailySummaryOnce } from "./analyticsRoutes.js";
 import { scrapeCourse } from "./scrapers/scrapeCourse.js";
 import groupVotesRouter from "./groupVotesRoutes.js";
@@ -39,11 +47,11 @@ import db from "./db.js";
 import { getCachedSlots, saveSlotsToCache } from "./slotCache.js";
 
 // Auth router
-import authRouter from "./auth.js";
+import authRouter, { requireAuth } from "./auth.js";
 
 // 🔔 Alerts (NEW)
 import alertsRouter from "./alertsRoutes.js";
-import { startAlertWorker, runAlertTickOnce } from "./alertWorker.js"; // ✅ ADDED runAlertTickOnce
+import { startAlertWorker } from "./alertWorker.js"; // ✅ ADDED runAlertTickOnce
 // 🔔 Push notifications
 import pushRouter from "./pushRoutes.js";
 import { ensurePushSubscriptionsTable } from "./pushMigrate.js";
@@ -54,6 +62,8 @@ import applePurchaseRouter from "./applePurchaseRoutes.js";
 import roundsRouter from "./roundsRoutes.js";
 // ✅ NEW: Scorecards router (public)
 import scorecardsRouter from "./scorecardsRouter.js";
+// 🛰️ GPS course data
+import gpsRoutes from "./gpsRoutes.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -360,78 +370,6 @@ async function syncSubscriberStatusFromStripeByEmail(email) {
   return best;
 }
 
-// ✅ NEW: small helper to get email from body/query OR Bearer token
-function getEmailFromRequest(req) {
-  const fromBody = req.body && req.body.email ? String(req.body.email) : "";
-  const fromQuery = req.query && req.query.email ? String(req.query.email) : "";
-  let email = (fromBody || fromQuery || "").trim().toLowerCase();
-  if (email) return email;
-
-  const auth = String(req.headers.authorization || "");
-  const m = auth.match(/^Bearer\s+(.+)$/i);
-  const token = m ? m[1].trim() : "";
-  if (!token) return "";
-
-  // Prefer verified token if a secret exists
-  const JWT_SECRET =
-    process.env.JWT_SECRET ||
-    process.env.AUTH_JWT_SECRET ||
-    process.env.AUTH_SECRET ||
-    "";
-
-  try {
-    if (JWT_SECRET) {
-      const payload = jwt.verify(token, JWT_SECRET);
-      const tokenEmail =
-        (payload && (payload.email || payload.userEmail || payload.sub)) || "";
-      return String(tokenEmail).trim().toLowerCase();
-    }
-  } catch {
-    // fall through to decode-only
-  }
-
-  // Fallback: decode without verifying
-  try {
-    const payload = jwt.decode(token);
-    const tokenEmail =
-      (payload && (payload.email || payload.userEmail || payload.sub)) || "";
-    return String(tokenEmail).trim().toLowerCase();
-  } catch {
-    return "";
-  }
-}
-
-// ✅ NEW: require login via Bearer token (for "My Rounds")
-function requireAuth(req, res, next) {
-  const JWT_SECRET =
-    process.env.JWT_SECRET ||
-    process.env.AUTH_JWT_SECRET ||
-    process.env.AUTH_SECRET ||
-    "";
-
-  if (!JWT_SECRET) {
-    return res.status(500).json({ ok: false, error: "JWT_SECRET not set" });
-  }
-
-  const auth = String(req.headers.authorization || "");
-  const m = auth.match(/^Bearer\s+(.+)$/i);
-  const token = m ? m[1].trim() : "";
-
-  if (!token) {
-    return res.status(401).json({ ok: false, error: "Missing token" });
-  }
-
-  try {
-    const payload = jwt.verify(token, JWT_SECRET);
-    req.user = {
-      id: payload.id,
-      email: payload.email,
-    };
-    return next();
-  } catch {
-    return res.status(401).json({ ok: false, error: "Invalid token" });
-  }
-}
 // ✅ NEW: ensure users table has plan column (Stripe/webhooks + analytics rely on it)
 async function ensureUsersPlanColumn() {
   try {
@@ -943,8 +881,31 @@ async function ensureBookingTimesRoutingSchema() {
 ensureBookingTimesRoutingSchema();
 
 ensureScorecardCoursesSchema(db)
-  .then(() => console.log("✅ scorecard course schema ready"))
-  .catch((err) => console.error("❌ error ensuring scorecard course schema:", err));
+  .then(async () => {
+    console.log("✅ scorecard course schema ready");
+
+    try {
+      await seedWaScorecards();
+      await seedNtScorecards();
+      await seedQldScorecards();
+      await seedNswScorecards();
+      await seedVicScorecards();
+      await seedSaScorecards();
+      await seedTasScorecards();
+      await seedActScorecards();
+    } catch (err) {
+      console.error(
+        "❌ WA scorecard seed failed:",
+        err
+      );
+    }
+  })
+  .catch((err) =>
+    console.error(
+      "❌ error ensuring scorecard course schema:",
+      err
+    )
+  );
 ensureBookingAddonsSchema(db)
   .then(() => console.log("✅ booking add-ons schema ready"))
   .catch((err) => console.error("❌ error ensuring booking add-ons schema:", err));
@@ -1266,8 +1227,13 @@ app.use((req, res, next) => {
 });
 // ✅ Rounds API
 app.use("/api/rounds", roundsRouter);
+
 // ✅ Scorecards API (PUBLIC – no auth)
 app.use("/api/scorecards", scorecardsRouter);
+
+// 🛰️ GPS API
+app.use("/api/gps", gpsRoutes);
+
 // ✅ Friends API
 app.use("/api/friends", requireAuth, friendsRouter);
 app.use("/api/social", socialRouter);
@@ -1371,9 +1337,11 @@ const cancelUrl =
 // -------------------------------------------------
 // ✅ Billing portal – open Stripe customer portal
 // -------------------------------------------------
-app.post("/api/billing/portal", async (req, res) => {
+app.post("/api/billing/portal", requireAuth, async (req, res) => {
   try {
-    const trimmedEmail = getEmailFromRequest(req);
+    const trimmedEmail = String(
+      req.user?.email || ""
+    ).trim().toLowerCase();
     const { returnUrl } = req.body || {};
 
     if (!trimmedEmail) {
@@ -1417,71 +1385,75 @@ if (
 });
 
 // -------------------------------------------------
-// 🔎 Account plan lookup (Stripe is source of truth)
+// 🔎 Account plan lookup
+// TEMPORARY FREE ACCESS MODE:
+// Every registered TeeRadar account receives PRO access.
+// Real Stripe / Apple subscription data is NOT changed.
 // -------------------------------------------------
 app.get("/api/account/plan", async (req, res) => {
   try {
-    const email = (req.query.email || "").toString().trim().toLowerCase();
+    const email = String(req.query.email || "")
+      .trim()
+      .toLowerCase();
+
     if (!email) {
-      return res.status(400).json({ error: "email is required" });
-    }
-
-        let sub = await getSubscriberStatusByEmail(email);
-
-    // ✅ self-heal from Stripe if missing or stale
-    const looksInactive =
-      !sub ||
-      !sub.entitlement_active ||
-      !sub.current_period_end ||
-      new Date(sub.current_period_end).getTime() <= Date.now() ||
-      !["active", "trialing"].includes(String(sub.status || "").toLowerCase());
-
-    const isAppleSubscriber =
-  String(sub?.payment_provider || "").toLowerCase() === "apple";
-
-if (looksInactive && stripe && !isAppleSubscriber) {
-      try {
-        await syncSubscriberStatusFromStripeByEmail(email);
-        sub = await getSubscriberStatusByEmail(email);
-      } catch (e) {
-        console.warn("⚠️ account/plan Stripe self-heal failed:", e?.message || e);
-      }
-    }
-
-    if (!sub) {
-      return res.json({
-        plan: "FREE",
-        maxFavs: 3,
-        entitlementActive: false,
-        subscriptionStatus: "inactive",
-        cancelAtPeriodEnd: false,
-        currentPeriodEnd: null,
-        reason: "no_subscriber_status",
+      return res.status(400).json({
+        error: "email is required",
       });
     }
 
-    const plan = normalizePlan(sub.plan);
-    const maxFavs = plan === "PRO" ? 10 : 3;
+    // Make sure this is actually a registered TeeRadar account.
+    const userResult = await db.query(
+      `
+      SELECT id, email
+      FROM users
+      WHERE LOWER(email) = LOWER($1)
+      LIMIT 1
+      `,
+      [email]
+    );
 
+    if (!userResult.rowCount) {
+      return res.status(404).json({
+        error: "account_not_found",
+      });
+    }
+
+    /*
+     * TEMPORARY:
+     * Give every registered account full PRO entitlement.
+     *
+     * IMPORTANT:
+     * We are NOT changing users.plan or subscriber_status.
+     * When subscriptions return, remove this temporary
+     * override and restore the subscription lookup.
+     */
     return res.json({
-      plan,
-      maxFavs,
-      entitlementActive: !!sub.entitlement_active,
-      subscriptionStatus: sub.status || "inactive",
-      cancelAtPeriodEnd: !!sub.cancel_at_period_end,
-      currentPeriodEnd: sub.current_period_end || null,
-      paymentProvider: sub.payment_provider || null,
-appleProductId: sub.apple_product_id || null,
-updatedAt: sub.updated_at || null,
+      plan: "PRO",
+      maxFavs: 10,
+      entitlementActive: true,
+      subscriptionStatus: "free_access",
+      cancelAtPeriodEnd: false,
+      currentPeriodEnd: null,
+      paymentProvider: null,
+      appleProductId: null,
+      temporaryFreeAccess: true,
     });
+
   } catch (err) {
     console.error("account/plan error:", err);
-    res.status(500).json({ error: "plan_lookup_failed", detail: err.message });
+
+    return res.status(500).json({
+      error: "plan_lookup_failed",
+      detail: err.message,
+    });
   }
 });
-app.post("/api/admin/subscriber-status/resync", async (req, res) => {
+app.post("/api/admin/subscriber-status/resync", requireAuth, async (req, res) => {
   try {
-    const emailFromReq = getEmailFromRequest(req);
+    const emailFromReq = String(
+      req.user?.email || ""
+    ).trim().toLowerCase();
     if (!isSuperAdmin(emailFromReq)) {
       return res.status(403).json({ ok: false, error: "forbidden" });
     }
@@ -1595,32 +1567,13 @@ app.post("/api/account/preferences", async (req, res) => {
 
     const preferredDays = Array.isArray(days) && days.length ? days : null;
 
-    let subscriber = await getSubscriberStatusByEmail(trimmedEmail);
-    let entitled =
-      !!subscriber?.entitlement_active &&
-      (String(subscriber?.status || "").toLowerCase() === "active" ||
-        String(subscriber?.status || "").toLowerCase() === "trialing") &&
-      !!subscriber?.current_period_end &&
-      new Date(subscriber.current_period_end).getTime() > Date.now();
+   // TEMPORARY FREE ACCESS MODE:
+// All registered TeeRadar users receive full PRO features.
+const subscriber = {
+  plan: "PRO",
+};
 
-    // Optional self-heal from Stripe if local status looks stale
-    const isAppleSubscriber =
-  String(subscriber?.payment_provider || "").toLowerCase() === "apple";
-
-if (!entitled && stripe && !isAppleSubscriber) {
-      try {
-        await syncSubscriberStatusFromStripeByEmail(trimmedEmail);
-        subscriber = await getSubscriberStatusByEmail(trimmedEmail);
-        entitled =
-          !!subscriber?.entitlement_active &&
-          (String(subscriber?.status || "").toLowerCase() === "active" ||
-            String(subscriber?.status || "").toLowerCase() === "trialing") &&
-          !!subscriber?.current_period_end &&
-          new Date(subscriber.current_period_end).getTime() > Date.now();
-      } catch (e) {
-        console.warn("⚠️ preferences save Stripe self-heal failed:", e?.message || e);
-      }
-    }
+const entitled = true;
 
     // -------------------------------------------------
     // 1) Save booking defaults for EVERYONE
@@ -1753,31 +1706,13 @@ app.get("/api/account/preferences", async (req, res) => {
       return res.status(400).json({ error: "email is required" });
     }
 
-    let subscriber = await getSubscriberStatusByEmail(trimmedEmail);
-    let entitled =
-      !!subscriber?.entitlement_active &&
-      (String(subscriber?.status || "").toLowerCase() === "active" ||
-        String(subscriber?.status || "").toLowerCase() === "trialing") &&
-      !!subscriber?.current_period_end &&
-      new Date(subscriber.current_period_end).getTime() > Date.now();
+    // TEMPORARY FREE ACCESS MODE:
+// All registered TeeRadar users receive full PRO features.
+const subscriber = {
+  plan: "PRO",
+};
 
-    const isAppleSubscriber =
-  String(subscriber?.payment_provider || "").toLowerCase() === "apple";
-
-if (!entitled && stripe && !isAppleSubscriber) {
-      try {
-        await syncSubscriberStatusFromStripeByEmail(trimmedEmail);
-        subscriber = await getSubscriberStatusByEmail(trimmedEmail);
-        entitled =
-          !!subscriber?.entitlement_active &&
-          (String(subscriber?.status || "").toLowerCase() === "active" ||
-            String(subscriber?.status || "").toLowerCase() === "trialing") &&
-          !!subscriber?.current_period_end &&
-          new Date(subscriber.current_period_end).getTime() > Date.now();
-      } catch (e) {
-        console.warn("⚠️ preferences load Stripe self-heal failed:", e?.message || e);
-      }
-    }
+const entitled = true;
 
     const prefRes = await db.query(
       `
@@ -1917,7 +1852,40 @@ console.log(`Loaded ${Object.keys(feeGroups).length} fee group entries.`);
 // Health Check
 // -------------------------------------------------
 app.get("/health", (req, res) => {
-  res.json({ status: "ok", courses: courses.length });
+  res.json({
+    status: "ok",
+    courses: courses.length,
+    uptimeSeconds: Math.round(process.uptime()),
+    pool: db.getPoolStats(),
+  });
+});
+
+// -------------------------------------------------
+// Database Health Check
+// -------------------------------------------------
+app.get("/health/db", async (req, res) => {
+  const started = Date.now();
+
+  try {
+    await db.query("SELECT 1");
+
+    return res.json({
+      status: "ok",
+      database: "ok",
+      responseMs: Date.now() - started,
+      pool: db.getPoolStats(),
+    });
+  } catch (err) {
+    console.error("❌ DB health check failed:", err);
+
+    return res.status(503).json({
+      status: "error",
+      database: "failed",
+      responseMs: Date.now() - started,
+      error: err.message,
+      pool: db.getPoolStats(),
+    });
+  }
 });
 
 // -------------------------------------------------
@@ -1937,7 +1905,41 @@ function parsePartySize(v) {
 // -------------------------------------------------
 // Search (state filter + state-aware cache)
 // -------------------------------------------------
-app.post("/api/search", async (req, res) => {
+
+// Prevent simultaneous users from triggering duplicate
+// scrapes for the same course and search criteria.
+const inFlightCourseSearches = new Map();
+
+function getOrStartCourseSearch(key, work) {
+  const existing = inFlightCourseSearches.get(key);
+
+  if (existing) {
+    console.log("🔁 Reusing active course search:", key);
+    return existing;
+  }
+
+  const promise = Promise.resolve().then(work);
+
+  inFlightCourseSearches.set(key, promise);
+
+  // Remove the entry once the scrape completes or fails.
+  void promise.then(
+    () => {
+      if (inFlightCourseSearches.get(key) === promise) {
+        inFlightCourseSearches.delete(key);
+      }
+    },
+    () => {
+      if (inFlightCourseSearches.get(key) === promise) {
+        inFlightCourseSearches.delete(key);
+      }
+    }
+  );
+
+  return promise;
+}
+
+app.post("/api/search", requireAuth, async (req, res) => {
   try {
     const {
       date,
@@ -2107,7 +2109,19 @@ function normalizeRemaining(s) {
       }
 
       try {
-        const result = await scrapeCourse(c, criteria, feeGroups);
+        const searchKey = JSON.stringify({
+  courseId,
+  date,
+  holes: holesValue || null,
+  partySize: criteria.partySize,
+  earliest,
+  latest,
+});
+
+const result = await getOrStartCourseSearch(
+  searchKey,
+  () => scrapeCourse(c, criteria, feeGroups)
+);
 
         // ✅ attach provider/course metadata to every slot so we can filter later
         const normalized = Array.isArray(result)
@@ -2397,6 +2411,39 @@ app.get("/group-vote.html", (req, res) => {
 });
 
 // -------------------------------------------------
+// Google Play account deletion page
+// -------------------------------------------------
+app.get("/delete-account", (req, res) => {
+  res.sendFile(
+    path.join(__dirname, "..", "public", "delete-account.html")
+  );
+});
+
+app.get("/delete-account.html", (req, res) => {
+  res.sendFile(
+    path.join(__dirname, "..", "public", "delete-account.html")
+  );
+});
+
+app.get("/delete-account", (req, res) => {
+  const filePath = path.join(
+    __dirname,
+    "..",
+    "public",
+    "delete-account.html"
+  );
+
+  console.log("DELETE ACCOUNT PAGE:", filePath);
+
+  return res.sendFile(filePath, (err) => {
+    if (err) {
+      console.error("Delete account page error:", err);
+      return res.status(500).send("Delete account page could not be loaded.");
+    }
+  });
+});
+
+// -------------------------------------------------
 // Frontend fallback
 // -------------------------------------------------
 app.get("*", (req, res) => {
@@ -2459,9 +2506,33 @@ const shouldCheck =
 // -------------------------------------------------
 backfillExistingSubscriberStatuses();
 
-backfillAnalyticsDailySummaryOnce()
-  .then(() => console.log("✅ analytics daily summary ready"))
-  .catch((err) => console.error("❌ analytics daily summary failed:", err));
+// ============================================================
+// ANALYTICS DAILY SUMMARY REFRESH
+// ============================================================
+
+async function refreshAnalyticsDailySummary() {
+  try {
+    await backfillAnalyticsDailySummaryOnce();
+    console.log("✅ Analytics daily summary refresh completed");
+  } catch (err) {
+    console.error(
+      "❌ Analytics daily summary refresh failed:",
+      err
+    );
+  }
+}
+
+// Run once when the server starts.
+refreshAnalyticsDailySummary();
+
+// Check every hour for a new completed UTC day.
+// The analytics function prevents duplicate daily processing.
+const analyticsRefreshTimer = setInterval(() => {
+  refreshAnalyticsDailySummary();
+}, 60 * 60 * 1000);
+
+// Do not keep Node running solely for this timer.
+analyticsRefreshTimer.unref();
 
 app.listen(PORT, () => {
   console.log(`✅ TeeRadar backend running on port ${PORT}`);
@@ -2469,23 +2540,3 @@ app.listen(PORT, () => {
 
 // 🔔 Start alerts worker
 startAlertWorker();
-
-let __alertTickRunning = false;
-
-async function runAlertTickSafe() {
-  if (__alertTickRunning) return;
-  __alertTickRunning = true;
-  try {
-    await runAlertTickOnce();
-  } catch (err) {
-    console.error("❌ runAlertTickSafe error:", err?.message || err);
-  } finally {
-    __alertTickRunning = false;
-  }
-}
-
-const ALERT_TICK_INTERVAL_MS =
-  Number(process.env.ALERT_TICK_INTERVAL_MS) || 5 * 60 * 1000;
-
-setTimeout(runAlertTickSafe, 20000);
-setInterval(runAlertTickSafe, ALERT_TICK_INTERVAL_MS);
