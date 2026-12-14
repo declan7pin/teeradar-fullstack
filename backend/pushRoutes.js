@@ -832,7 +832,11 @@ async function requireSecureAdmin(req, res, next) {
     }
 
     req.adminEmail = adminEmail;
-    next();
+req.adminSessionVersion = String(
+  decoded.sessionVersion ?? "1"
+);
+
+next();
 
   } catch (err) {
   if (err.code === "SESSION_REVOKED") {
@@ -1035,6 +1039,122 @@ router.post(
 
     } finally {
       adminNotificationSending = false;
+    }
+  }
+);
+// ============================================================
+// ADMIN - FORCE LOGOUT ALL USERS
+// ============================================================
+
+router.post(
+  "/admin/logout-all",
+  requireSecureAdmin,
+  async (req, res) => {
+
+    if (req.body?.confirm !== "LOG OUT ALL USERS") {
+      return res.status(400).json({
+        ok: false,
+        error: "confirmation_required"
+      });
+    }
+
+    let client;
+
+    try {
+      client = await db.connect();
+
+      await client.query("BEGIN");
+
+      // Prevent concurrent login and refresh operations
+      // from creating sessions during global logout.
+      const control = await client.query(`
+        SELECT session_version
+        FROM auth_session_control
+        WHERE id = 1
+        FOR UPDATE
+      `);
+
+      if (control.rowCount !== 1) {
+        throw new Error("Session control unavailable");
+      }
+
+      const currentVersion = String(
+        control.rows[0].session_version
+      );
+
+      if (currentVersion !== req.adminSessionVersion) {
+        await client.query("ROLLBACK");
+
+        return res.status(401).json({
+          ok: false,
+          error: "Session revoked",
+          code: "SESSION_REVOKED"
+        });
+      }
+
+      // Invalidate existing access tokens.
+      const updated = await client.query(`
+        UPDATE auth_session_control
+        SET
+          session_version = session_version + 1,
+          updated_at = NOW(),
+          last_forced_logout_at = NOW(),
+          last_forced_logout_by = $1
+        WHERE id = 1
+        RETURNING
+          session_version,
+          last_forced_logout_at
+      `, [req.adminEmail]);
+
+      // Revoke existing refresh sessions.
+      const revoked = await client.query(`
+        UPDATE auth_refresh_tokens
+        SET revoked_at = NOW()
+        WHERE revoked_at IS NULL
+      `);
+
+      await client.query("COMMIT");
+
+      console.log("Global logout completed", {
+        administrator: req.adminEmail,
+        sessionVersion:
+          updated.rows[0].session_version,
+        refreshSessionsRevoked:
+          revoked.rowCount
+      });
+
+      return res.json({
+        ok: true,
+        sessionVersion:
+          updated.rows[0].session_version,
+        refreshSessionsRevoked:
+          revoked.rowCount,
+        forcedLogoutAt:
+          updated.rows[0].last_forced_logout_at
+      });
+
+    } catch (error) {
+
+      if (client) {
+        try {
+          await client.query("ROLLBACK");
+        } catch {}
+      }
+
+      console.error(
+        "Global logout failed:",
+        error?.message
+      );
+
+      return res.status(500).json({
+        ok: false,
+        error: "global_logout_failed"
+      });
+
+    } finally {
+      if (client) {
+        client.release();
+      }
     }
   }
 );
