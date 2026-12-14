@@ -3328,6 +3328,70 @@ async function teeradarForceLocalLogout(expectedToken) {
   window.location.replace("/index.html");
 }
 
+  let teeradarSessionCheckPromise = null;
+
+async function teeradarValidateSession() {
+  if (teeradarLogoutInProgress) return false;
+
+  if (teeradarSessionCheckPromise) {
+    return teeradarSessionCheckPromise;
+  }
+
+  const token = localStorage.getItem("teeradar_jwt");
+
+  if (!token) return false;
+
+  teeradarSessionCheckPromise = (async () => {
+    try {
+      const response = await fetch(
+        `${API_BASE}/api/auth/me`,
+        {
+          method: "GET",
+          cache: "no-store",
+          headers: {
+            Authorization: "Bearer " + token
+          }
+        }
+      );
+
+      const data = await response.json();
+
+      // Do not interfere with a newer login session.
+      if (
+        localStorage.getItem("teeradar_jwt") !== token ||
+        teeradarLogoutInProgress
+      ) {
+        return false;
+      }
+
+      if (
+        response.status === 401 &&
+        data?.code === "SESSION_REVOKED"
+      ) {
+        await teeradarForceLocalLogout(token);
+        return false;
+      }
+
+      return response.ok;
+
+    } catch (error) {
+      console.warn(
+        "TeeRadar: Session validation unavailable.",
+        error
+      );
+
+      // Never log users out because of a network failure.
+      return false;
+    }
+  })();
+
+  try {
+    return await teeradarSessionCheckPromise;
+  } finally {
+    teeradarSessionCheckPromise = null;
+  }
+}
+
 async function teeradarRefreshAuthToken() {
   if (teeradarRefreshPromise) {
     return teeradarRefreshPromise;
@@ -3441,6 +3505,18 @@ window.addEventListener(
     }
   }
 );
+
+  document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") {
+    void teeradarValidateSession();
+  }
+});
+
+window.addEventListener("pageshow", (event) => {
+  if (event.persisted) {
+    void teeradarValidateSession();
+  }
+});
 
 function runAppSplashOnce(){
   const splash = document.getElementById("appSplash");
@@ -5730,6 +5806,10 @@ function initNotificationBell() {
 
   window.addEventListener("load", async () => {
   await runAppSplashOnce();
+
+  await teeradarValidateSession();
+
+  if (teeradarLogoutInProgress) return;
 
   /*
    * The splash has now completely finished.
