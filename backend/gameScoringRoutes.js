@@ -14,6 +14,13 @@ import {
   calculatePlayingHandicap,
 } from "./gameScoring.js";
 
+import {
+  getGameCourse,
+  getGameCourseTees,
+  buildGameCourseSnapshot,
+  calculateGameCourseHandicap,
+} from "./gameCourseData.js";
+
 const router = express.Router();
 
 // ============================================================
@@ -290,6 +297,55 @@ router.get("/handicap/:userId", async (req, res) => {
 });
 
 // ============================================================
+// GET COURSE AND AVAILABLE TEES
+// ============================================================
+
+router.get("/course/:courseId", async (req, res) => {
+  try {
+    const courseId = req.params.courseId;
+
+    const loaded = await getGameCourse(courseId, {
+      allowApiLoad: false,
+    });
+
+    const course = loaded.course;
+
+    return res.json({
+      ok: true,
+
+      source: loaded.source,
+
+      course: {
+        course_id: String(course.golfapi_course_id),
+
+        club_name: course.club_name,
+
+        course_name: course.course_name,
+
+        num_holes: Number(course.num_holes),
+
+        tees: getGameCourseTees(course),
+      },
+    });
+
+  } catch (err) {
+    console.error("GAME COURSE LOOKUP ERROR:", err);
+
+    if (err.message === "Course data has not been loaded") {
+      return res.status(404).json({
+        ok: false,
+        error: "course_data_not_loaded",
+      });
+    }
+
+    return res.status(500).json({
+      ok: false,
+      error: "internal_error",
+    });
+  }
+});
+
+// ============================================================
 // PREVIEW GAME SETUP
 // ============================================================
 //
@@ -315,11 +371,16 @@ router.post("/preview", async (req, res) => {
     }
 
     const {
-      format = "stroke_play",
-      holes = 18,
-      players = [],
-      use_handicap,
-    } = req.body || {};
+  format = "stroke_play",
+  holes = 18,
+  players = [],
+  use_handicap,
+
+  course_id = null,
+  tee_id = null,
+  nine_loop = "front",
+  rating_category = "men",
+} = req.body || {};
 
     if (!isValidGameFormat(format)) {
       return res.status(400).json({
@@ -366,11 +427,85 @@ router.post("/preview", async (req, res) => {
       });
     }
 
-    const resolvedPlayers = [];
+    // ========================================================
+// PREPARE COURSE DATA
+// ========================================================
 
-    const registeredUserIds = new Set();
+let gameCourse = null;
+let courseSnapshot = null;
+let courseSource = null;
 
-    const missingHandicaps = [];
+const playerCourseSnapshots = new Map();
+
+if (
+  course_id !== null ||
+  tee_id !== null
+) {
+  if (
+    typeof course_id !== "string" ||
+    !course_id.trim() ||
+    typeof tee_id !== "string" ||
+    !tee_id.trim()
+  ) {
+    return res.status(400).json({
+      ok: false,
+      error: "invalid_course_selection",
+    });
+  }
+
+  try {
+    const loaded = await getGameCourse(
+      course_id,
+      {
+        allowApiLoad: false,
+      }
+    );
+
+    gameCourse = loaded.course;
+    courseSource = loaded.source;
+
+  } catch (err) {
+    if (
+      err.message ===
+      "Course data has not been loaded"
+    ) {
+      return res.status(404).json({
+        ok: false,
+        error: "course_data_not_loaded",
+      });
+    }
+
+    throw err;
+  }
+
+  try {
+    courseSnapshot = buildGameCourseSnapshot({
+      course: gameCourse,
+      teeId: tee_id,
+      holes: Number(holes),
+      nineLoop: nine_loop,
+      ratingCategory: rating_category,
+    });
+
+    playerCourseSnapshots.set(
+      JSON.stringify([tee_id, rating_category]),
+      courseSnapshot
+    );
+
+  } catch (err) {
+    return res.status(400).json({
+      ok: false,
+      error: "invalid_course_setup",
+      message: err.message,
+    });
+  }
+}
+
+const resolvedPlayers = [];
+
+const registeredUserIds = new Set();
+
+const missingHandicaps = [];
 
     // ========================================================
     // RESOLVE EACH PLAYER
@@ -535,25 +670,102 @@ router.post("/preview", async (req, res) => {
         });
       }
 
-      // ======================================================
-      // PLAYING HANDICAP PREVIEW
-      // ======================================================
-      //
-      // Course rating, slope and team allowances will be
-      // integrated separately in later stages.
-      //
-      // For now, use the casual TeeRadar handicap.
-      // ======================================================
+     // ======================================================
+// PLAYER COURSE AND TEE SELECTION
+// ======================================================
 
-      const playingHandicap =
-        useHandicap &&
-        handicap !== null
-          ? calculatePlayingHandicap({
-              handicap,
+let playerCourseSnapshot = null;
 
-              holes: Number(holes),
-            })
-          : null;
+if (gameCourse) {
+  const playerTeeId =
+    input.tee_id ?? tee_id;
+
+  const playerRatingCategory =
+    input.rating_category ?? rating_category;
+
+  if (
+    typeof playerTeeId !== "string" ||
+    !playerTeeId.trim() ||
+    !["men", "women"].includes(
+      playerRatingCategory
+    )
+  ) {
+    return res.status(400).json({
+      ok: false,
+      error: "invalid_player_course_setup",
+      player_number: playerNumber,
+    });
+  }
+
+  const snapshotKey = JSON.stringify([
+    playerTeeId,
+    playerRatingCategory,
+  ]);
+
+  try {
+    if (!playerCourseSnapshots.has(snapshotKey)) {
+      const snapshot = buildGameCourseSnapshot({
+        course: gameCourse,
+        teeId: playerTeeId,
+        holes: Number(holes),
+        nineLoop: nine_loop,
+        ratingCategory: playerRatingCategory,
+      });
+
+      playerCourseSnapshots.set(
+        snapshotKey,
+        snapshot
+      );
+    }
+
+    playerCourseSnapshot =
+      playerCourseSnapshots.get(snapshotKey);
+
+  } catch (err) {
+    return res.status(400).json({
+      ok: false,
+      error: "invalid_player_course_setup",
+      player_number: playerNumber,
+      message: err.message,
+    });
+  }
+
+} else if (
+  input.tee_id != null ||
+  input.rating_category != null
+) {
+  return res.status(400).json({
+    ok: false,
+    error: "course_required_for_player_tee",
+    player_number: playerNumber,
+  });
+}
+
+// ======================================================
+// PLAYING HANDICAP PREVIEW
+// ======================================================
+
+let playingHandicap = null;
+
+if (
+  useHandicap &&
+  handicap !== null
+) {
+  if (playerCourseSnapshot) {
+    playingHandicap =
+      calculateGameCourseHandicap({
+        handicap,
+        snapshot: playerCourseSnapshot,
+      });
+
+  } else {
+    playingHandicap =
+      calculatePlayingHandicap({
+        handicap,
+        holes: Number(holes),
+      });
+  }
+}
 
       // ======================================================
       // TEAM ASSIGNMENT PREVIEW
@@ -599,9 +811,28 @@ router.post("/preview", async (req, res) => {
 
         handicap_snapshot: handicap,
 
-        playing_handicap: playingHandicap,
+playing_handicap: playingHandicap,
 
-        handicap_source: handicapSource,
+tee_id:
+  playerCourseSnapshot?.tee_id ?? null,
+
+tee_name:
+  playerCourseSnapshot?.tee_name ?? null,
+
+rating_category:
+  playerCourseSnapshot?.rating_category ?? null,
+
+course_snapshot:
+  playerCourseSnapshot,
+
+handicap_calculation:
+  !useHandicap || handicap === null
+    ? "none"
+    : playerCourseSnapshot?.rating_available
+      ? "course_adjusted"
+      : "unadjusted",
+
+handicap_source: handicapSource,
 
         handicap_status: handicapStatus,
 
@@ -621,10 +852,17 @@ router.post("/preview", async (req, res) => {
 
       preview_only: true,
 
-      handicap_setup_complete:
-        missingHandicaps.length === 0,
+handicap_setup_complete:
+  missingHandicaps.length === 0,
 
-      rules_version: GAME_RULES_VERSION,
+course_setup_complete:
+  courseSnapshot !== null,
+
+course_source: courseSource,
+
+course_snapshot: courseSnapshot,
+
+rules_version: GAME_RULES_VERSION,
 
       game: {
         format,
