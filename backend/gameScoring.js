@@ -928,5 +928,391 @@ export function calculateAmbroseRound({
 }
 
 // ============================================================
+// RELATIVE MATCH PLAY HANDICAPS
+// ============================================================
+
+export function calculateMatchPlayHandicaps({
+  players = [],
+} = {}) {
+  if (
+    !Array.isArray(players) ||
+    ![2, 4].includes(players.length)
+  ) {
+    return null;
+  }
+
+  const handicaps = players.map(
+    (player) => toNumber(player?.playing_handicap)
+  );
+
+  const playerNumbers = players.map(
+    (player) => toNumber(player?.player_number)
+  );
+
+  if (
+    handicaps.some(
+      (handicap) =>
+        handicap === null ||
+        !Number.isInteger(handicap)
+    ) ||
+    playerNumbers.some(
+      (number) =>
+        !Number.isInteger(number) ||
+        number < 1 ||
+        number > players.length
+    ) ||
+    new Set(playerNumbers).size !== players.length
+  ) {
+    return null;
+  }
+
+  const lowestHandicap = Math.min(...handicaps);
+
+  return players.map((player, index) => ({
+    player_number: playerNumbers[index],
+    playing_handicap: handicaps[index],
+    match_play_handicap:
+      handicaps[index] - lowestHandicap,
+  }));
+}
+
+
+// ============================================================
+// BEST BALL HOLE SCORING
+// ============================================================
+
+export function calculateBestBallHole({
+  players = [],
+  useHandicap = false,
+  holes = 18,
+} = {}) {
+  if (
+    !Array.isArray(players) ||
+    players.length < 1 ||
+    players.length > 4 ||
+    typeof useHandicap !== "boolean" ||
+    ![9, 18].includes(Number(holes))
+  ) {
+    return null;
+  }
+
+  const results = [];
+  const seenPlayers = new Set();
+
+  for (const player of players) {
+    const playerNumber = toNumber(
+      player?.player_number
+    );
+
+    if (
+      !Number.isInteger(playerNumber) ||
+      playerNumber < 1 ||
+      playerNumber > 4 ||
+      seenPlayers.has(playerNumber)
+    ) {
+      return null;
+    }
+
+    seenPlayers.add(playerNumber);
+
+    // A picked-up ball cannot contribute
+    // an individual score.
+
+    if (player.picked_up === true) {
+      results.push({
+        player_number: playerNumber,
+        gross_strokes: null,
+        net_strokes: null,
+        counting_score: null,
+        picked_up: true,
+      });
+
+      continue;
+    }
+
+    // Missing scores are not treated as zero
+    // or automatically counted as picked up.
+
+    if (!isValidGrossScore(player.gross_strokes)) {
+      return null;
+    }
+
+    const gross = Number(player.gross_strokes);
+
+    let handicapStrokes = 0;
+
+    if (useHandicap) {
+      handicapStrokes = getHandicapStrokes({
+        playingHandicap: player.playing_handicap,
+        strokeIndex: player.stroke_index,
+        holes,
+      });
+
+      if (handicapStrokes === null) {
+        return null;
+      }
+    }
+
+    const net = gross - handicapStrokes;
+
+    results.push({
+      player_number: playerNumber,
+      gross_strokes: gross,
+      handicap_strokes: handicapStrokes,
+      net_strokes: useHandicap ? net : null,
+      counting_score: useHandicap ? net : gross,
+      picked_up: false,
+    });
+  }
+
+  const eligible = results.filter(
+    (player) => player.counting_score !== null
+  );
+
+  if (eligible.length === 0) {
+    return {
+      team_score: null,
+      counting_player_numbers: [],
+      players: results,
+      all_picked_up: true,
+    };
+  }
+
+  const bestScore = Math.min(
+    ...eligible.map(
+      (player) => player.counting_score
+    )
+  );
+
+  return {
+    team_score: bestScore,
+
+    counting_player_numbers: eligible
+      .filter(
+        (player) =>
+          player.counting_score === bestScore
+      )
+      .map(
+        (player) => player.player_number
+      ),
+
+    players: results,
+    all_picked_up: false,
+  };
+}
+
+
+// ============================================================
+// SHAMBLE HOLE SCORING
+// ============================================================
+
+export function calculateShambleHole({
+  players = [],
+  selectedDrivePlayerNumber,
+  useHandicap = false,
+  holes = 18,
+} = {}) {
+  if (
+    !Array.isArray(players) ||
+    players.length < 2 ||
+    players.length > 4
+  ) {
+    return null;
+  }
+
+  const selectedPlayer = toNumber(
+    selectedDrivePlayerNumber
+  );
+
+  if (
+    !Number.isInteger(selectedPlayer) ||
+    !players.some(
+      (player) =>
+        Number(player?.player_number) === selectedPlayer
+    )
+  ) {
+    return null;
+  }
+
+  const result = calculateBestBallHole({
+    players,
+    useHandicap,
+    holes,
+  });
+
+  if (!result) {
+    return null;
+  }
+
+  return {
+    ...result,
+    selected_drive_player_number: selectedPlayer,
+
+    // Shamble scores are assisted scores.
+    // They must not contribute to normal
+    // individual scoring statistics or handicap.
+
+    assisted_scoring: true,
+    individual_stats_eligible: false,
+    handicap_eligible: false,
+  };
+}
+
+
+// ============================================================
+// MATCH PLAY HOLE SCORING
+// ============================================================
+
+export function calculateMatchPlayHole({
+  team1Score,
+  team2Score,
+  concededTo = null,
+} = {}) {
+  // A conceded hole does not require
+  // fictional individual stroke scores.
+
+  if (concededTo !== null) {
+    if (![1, 2].includes(concededTo)) {
+      return null;
+    }
+
+    return {
+      winning_team: concededTo,
+      halved: false,
+      conceded: true,
+      team1_score: null,
+      team2_score: null,
+    };
+  }
+
+  const score1 = toNumber(team1Score);
+  const score2 = toNumber(team2Score);
+
+  if (
+    score1 === null ||
+    score2 === null ||
+    !Number.isInteger(score1) ||
+    !Number.isInteger(score2)
+  ) {
+    return null;
+  }
+
+  const winningTeam =
+    score1 === score2
+      ? null
+      : score1 < score2
+        ? 1
+        : 2;
+
+  return {
+    winning_team: winningTeam,
+    halved: winningTeam === null,
+    conceded: false,
+    team1_score: score1,
+    team2_score: score2,
+  };
+}
+
+
+// ============================================================
+// MATCH PLAY ROUND STATUS
+// ============================================================
+
+export function calculateMatchPlayStatus({
+  holeResults = [],
+  holes = 18,
+} = {}) {
+  const totalHoles = Number(holes);
+
+  if (
+    ![9, 18].includes(totalHoles) ||
+    !Array.isArray(holeResults) ||
+    holeResults.length > totalHoles
+  ) {
+    return null;
+  }
+
+  let team1Wins = 0;
+  let team2Wins = 0;
+  let halvedHoles = 0;
+  let holesPlayed = 0;
+
+  for (const result of holeResults) {
+    if (
+      !result ||
+      ![1, 2, null].includes(result.winning_team) ||
+      result.halved !==
+        (result.winning_team === null)
+    ) {
+      return null;
+    }
+
+    if (result.winning_team === 1) {
+      team1Wins++;
+    } else if (result.winning_team === 2) {
+      team2Wins++;
+    } else {
+      halvedHoles++;
+    }
+
+    holesPlayed++;
+
+    const lead = Math.abs(team1Wins - team2Wins);
+    const remaining = totalHoles - holesPlayed;
+
+    // A match finishes when the lead exceeds
+    // the number of remaining holes.
+
+    if (lead > remaining) {
+      break;
+    }
+  }
+
+  const difference = team1Wins - team2Wins;
+  const lead = Math.abs(difference);
+  const remaining = totalHoles - holesPlayed;
+
+  const leadingTeam =
+    difference === 0
+      ? null
+      : difference > 0
+        ? 1
+        : 2;
+
+  const complete =
+    remaining === 0 || lead > remaining;
+
+  let status;
+
+  if (complete) {
+    if (lead === 0) {
+      status = "All Square";
+    } else if (remaining === 0) {
+      status = `${lead} UP`;
+    } else {
+      status = `${lead} & ${remaining}`;
+    }
+  } else {
+    status =
+      lead === 0
+        ? "All Square"
+        : `${lead} UP`;
+  }
+
+  return {
+    team1_holes_won: team1Wins,
+    team2_holes_won: team2Wins,
+    halved_holes: halvedHoles,
+    holes_played: holesPlayed,
+    holes_remaining: remaining,
+    leading_team: leadingTeam,
+    winning_team: complete ? leadingTeam : null,
+    lead,
+    complete,
+    status,
+  };
+}
+
+// ============================================================
 // END OF GAME SCORING FOUNDATION
 // ============================================================
