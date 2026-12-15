@@ -226,11 +226,24 @@ export function buildGameCourseSnapshot({
   // PARS
   // ----------------------------------------------------------
 
-  const pars = numberArray(
+  let pars = numberArray(
     women
       ? course.pars_women
       : course.pars_men
   );
+
+  // Some dedicated nine-hole courses supply
+  // two identical loops of nine holes.
+
+  if (
+    courseHoles === 9 &&
+    pars.length === 18 &&
+    pars.slice(0, 9).every(
+      (par, index) => par === pars[index + 9]
+    )
+  ) {
+    pars = pars.slice(0, 9);
+  }
 
   if (
     pars.length !== courseHoles ||
@@ -260,24 +273,57 @@ export function buildGameCourseSnapshot({
       : course.indexes_men
   );
 
+  // Dedicated nine-hole courses may supply
+  // stroke indexes for two loops of the course.
+
+  function prepareIndexes(values) {
+    if (
+      courseHoles === 9 &&
+      values.length === 18 &&
+      validateStrokeIndexes(values, 18)
+    ) {
+      return values.slice(0, 9);
+    }
+
+    return values;
+  }
+
+  function validCourseIndexes(values) {
+    if (courseHoles === 9) {
+      try {
+        normaliseNineHoleIndexes(values);
+        return true;
+      } catch {
+        return false;
+      }
+    }
+
+    return validateStrokeIndexes(
+      values,
+      courseHoles
+    );
+  }
+
+  const preparedTeeIndexes =
+    prepareIndexes(teeIndexes);
+
+  const preparedCourseIndexes =
+    prepareIndexes(courseIndexes);
+
   let indexes;
   let indexSource;
 
-  if (
-    validateStrokeIndexes(
-      teeIndexes,
-      courseHoles
-    )
-  ) {
-    indexes = teeIndexes;
+  // Prioritise valid tee-specific indexes.
+  // Fall back to the appropriate course indexes.
+
+  if (validCourseIndexes(preparedTeeIndexes)) {
+    indexes = preparedTeeIndexes;
     indexSource = "tee";
+
   } else if (
-    validateStrokeIndexes(
-      courseIndexes,
-      courseHoles
-    )
+    validCourseIndexes(preparedCourseIndexes)
   ) {
-    indexes = courseIndexes;
+    indexes = preparedCourseIndexes;
     indexSource = "course";
 
     if (teeIndexes.length > 0) {
@@ -285,6 +331,7 @@ export function buildGameCourseSnapshot({
         "Invalid tee indexes; using course indexes"
       );
     }
+
   } else {
     throw new Error(
       "Valid stroke indexes are not available"
@@ -338,24 +385,24 @@ export function buildGameCourseSnapshot({
   );
 
   const providerCourseRating = validNumber(
-  tee[`courseRating${category}${suffix}`]
-);
+    tee[`courseRating${category}${suffix}`]
+  );
 
-// GolfAPI supplies nine-hole course ratings
-// on an 18-hole-equivalent basis.
-//
-// Convert to a nine-hole rating for our
-// casual-game playing handicap calculation.
+  // Observed GolfAPI nine-hole ratings appear
+  // to use an 18-hole-equivalent basis.
+  //
+  // Convert these to nine-hole ratings for
+  // TeeRadar's casual-game handicap calculation.
 
-let courseRating = providerCourseRating;
+  let courseRating = providerCourseRating;
 
-if (
-  holes === 9 &&
-  courseRating !== null &&
-  courseRating >= 55
-) {
-  courseRating = courseRating / 2;
-}
+  if (
+    holes === 9 &&
+    courseRating !== null &&
+    courseRating >= 55
+  ) {
+    courseRating = courseRating / 2;
+  }
 
   if (
     slopeRating === null ||
@@ -400,16 +447,16 @@ if (
     course_par: coursePar,
 
     slope_rating: slopeRating,
-course_rating: courseRating,
+    course_rating: courseRating,
 
-provider_course_rating: providerCourseRating,
+    provider_course_rating: providerCourseRating,
 
-course_rating_conversion:
-  providerCourseRating !== null &&
-  courseRating !== null &&
-  providerCourseRating !== courseRating
-    ? "18_to_9"
-    : "none",
+    course_rating_conversion:
+      providerCourseRating !== null &&
+      courseRating !== null &&
+      providerCourseRating !== courseRating
+        ? "18_to_9"
+        : "none",
 
     rating_available:
       slopeRating !== null &&
@@ -418,7 +465,14 @@ course_rating_conversion:
     index_source: indexSource,
 
     index_method:
-      holes === 9 && courseHoles === 18
+      holes === 9 &&
+      (
+        courseHoles === 18 ||
+        originalIndexes.some(
+          (value, index) =>
+            value !== selectedIndexes[index]
+        )
+      )
         ? "relative_rank_9"
         : "provider",
 
