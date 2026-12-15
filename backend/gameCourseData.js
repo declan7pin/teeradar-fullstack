@@ -337,9 +337,25 @@ export function buildGameCourseSnapshot({
     tee[`slope${category}${suffix}`]
   );
 
-  let courseRating = validNumber(
-    tee[`courseRating${category}${suffix}`]
-  );
+  const providerCourseRating = validNumber(
+  tee[`courseRating${category}${suffix}`]
+);
+
+// GolfAPI supplies nine-hole course ratings
+// on an 18-hole-equivalent basis.
+//
+// Convert to a nine-hole rating for our
+// casual-game playing handicap calculation.
+
+let courseRating = providerCourseRating;
+
+if (
+  holes === 9 &&
+  courseRating !== null &&
+  courseRating >= 55
+) {
+  courseRating = courseRating / 2;
+}
 
   if (
     slopeRating === null ||
@@ -384,7 +400,16 @@ export function buildGameCourseSnapshot({
     course_par: coursePar,
 
     slope_rating: slopeRating,
-    course_rating: courseRating,
+course_rating: courseRating,
+
+provider_course_rating: providerCourseRating,
+
+course_rating_conversion:
+  providerCourseRating !== null &&
+  courseRating !== null &&
+  providerCourseRating !== courseRating
+    ? "18_to_9"
+    : "none",
 
     rating_available:
       slopeRating !== null &&
