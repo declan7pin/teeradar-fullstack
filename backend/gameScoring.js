@@ -1314,5 +1314,357 @@ export function calculateMatchPlayStatus({
 }
 
 // ============================================================
+// WOLF ROTATION
+// ============================================================
+
+export function getWolfPlayer({
+  holeNumber,
+  playerOrder = [1, 2, 3, 4],
+  holes = 18,
+} = {}) {
+  const hole = toNumber(holeNumber);
+  const totalHoles = Number(holes);
+
+  if (
+    ![9, 18].includes(totalHoles) ||
+    !Number.isInteger(hole) ||
+    hole < 1 ||
+    hole > totalHoles ||
+    !Array.isArray(playerOrder) ||
+    playerOrder.length !== 4
+  ) {
+    return null;
+  }
+
+  const order = playerOrder.map(toNumber);
+
+  if (
+    order.some(
+      (number) =>
+        !Number.isInteger(number) ||
+        number < 1 ||
+        number > 4
+    ) ||
+    new Set(order).size !== 4
+  ) {
+    return null;
+  }
+
+  return order[(hole - 1) % 4];
+}
+
+
+// ============================================================
+// WOLF HOLE SCORING
+// ============================================================
+
+export function calculateWolfHole({
+  players = [],
+  wolfPlayerNumber,
+  partnerPlayerNumber = null,
+  useHandicap = false,
+  holes = 18,
+} = {}) {
+  if (
+    !Array.isArray(players) ||
+    players.length !== 4
+  ) {
+    return null;
+  }
+
+  const wolf = toNumber(wolfPlayerNumber);
+
+  const loneWolf =
+    partnerPlayerNumber === null;
+
+  const partner = loneWolf
+    ? null
+    : toNumber(partnerPlayerNumber);
+
+  if (
+    !Number.isInteger(wolf) ||
+    wolf < 1 ||
+    wolf > 4 ||
+    (
+      !loneWolf &&
+      (
+        !Number.isInteger(partner) ||
+        partner < 1 ||
+        partner > 4 ||
+        partner === wolf
+      )
+    )
+  ) {
+    return null;
+  }
+
+  const wolfTeamNumbers = loneWolf
+    ? [wolf]
+    : [wolf, partner];
+
+  const opposingNumbers = [1, 2, 3, 4]
+    .filter(
+      (number) =>
+        !wolfTeamNumbers.includes(number)
+    );
+
+  const wolfPlayers = players.filter(
+    (player) =>
+      wolfTeamNumbers.includes(
+        Number(player?.player_number)
+      )
+  );
+
+  const opposingPlayers = players.filter(
+    (player) =>
+      opposingNumbers.includes(
+        Number(player?.player_number)
+      )
+  );
+
+  if (
+    wolfPlayers.length !== wolfTeamNumbers.length ||
+    opposingPlayers.length !== opposingNumbers.length ||
+    new Set(
+      players.map(
+        (player) => Number(player?.player_number)
+      )
+    ).size !== 4
+  ) {
+    return null;
+  }
+
+  const wolfResult = calculateBestBallHole({
+    players: wolfPlayers,
+    useHandicap,
+    holes,
+  });
+
+  const opposingResult = calculateBestBallHole({
+    players: opposingPlayers,
+    useHandicap,
+    holes,
+  });
+
+  if (!wolfResult || !opposingResult) {
+    return null;
+  }
+
+  const wolfScore = wolfResult.team_score;
+  const opposingScore = opposingResult.team_score;
+
+  let winningSide = null;
+
+  if (wolfScore === null && opposingScore === null) {
+    // Both sides picked up: no points awarded.
+    winningSide = null;
+  } else if (wolfScore === null) {
+    winningSide = "opponents";
+  } else if (opposingScore === null) {
+    winningSide = "wolf";
+  } else if (wolfScore < opposingScore) {
+    winningSide = "wolf";
+  } else if (opposingScore < wolfScore) {
+    winningSide = "opponents";
+  }
+
+  const playerPoints = {
+    1: 0,
+    2: 0,
+    3: 0,
+    4: 0,
+  };
+
+  if (winningSide === "wolf") {
+    for (const number of wolfTeamNumbers) {
+      playerPoints[number] = loneWolf ? 3 : 1;
+    }
+  }
+
+  if (winningSide === "opponents") {
+    for (const number of opposingNumbers) {
+      playerPoints[number] = 1;
+    }
+  }
+
+  return {
+    wolf_player_number: wolf,
+    partner_player_number: partner,
+    lone_wolf: loneWolf,
+    wolf_team: wolfTeamNumbers,
+    opposing_team: opposingNumbers,
+    wolf_score: wolfScore,
+    opposing_score: opposingScore,
+    winning_side: winningSide,
+    tied: winningSide === null,
+    player_points: playerPoints,
+  };
+}
+
+
+// ============================================================
+// VEGAS TEAM NUMBER
+// ============================================================
+
+export function calculateVegasTeamNumber({
+  scores = [],
+} = {}) {
+  if (
+    !Array.isArray(scores) ||
+    scores.length !== 2
+  ) {
+    return null;
+  }
+
+  const values = scores.map(toNumber);
+
+  if (
+    values.some(
+      (score) =>
+        !Number.isSafeInteger(score)
+    )
+  ) {
+    return null;
+  }
+
+  // Net scores below one count as one
+  // for Vegas number calculation only.
+  // Original individual scores remain unchanged.
+
+  const adjusted = values.map(
+    (score) => Math.max(1, score)
+  );
+
+  const low = Math.min(...adjusted);
+  const high = Math.max(...adjusted);
+
+  // If either score reaches double digits,
+  // place the higher score first.
+
+  const teamNumber = high >= 10
+    ? Number(`${high}${low}`)
+    : Number(`${low}${high}`);
+
+  if (!Number.isSafeInteger(teamNumber)) {
+    return null;
+  }
+
+  return {
+    original_scores: values,
+    adjusted_scores: adjusted,
+    team_number: teamNumber,
+  };
+}
+
+
+// ============================================================
+// VEGAS HOLE SCORING
+// ============================================================
+
+export function calculateVegasHole({
+  players = [],
+  useHandicap = false,
+  holes = 18,
+} = {}) {
+  if (
+    !Array.isArray(players) ||
+    players.length !== 4
+  ) {
+    return null;
+  }
+
+  const validation = validateGameTeams({
+    format: GAME_FORMATS.VEGAS,
+    playersCount: 4,
+    players,
+  });
+
+  if (!validation.valid) {
+    return null;
+  }
+
+  const team1Players = players.filter(
+    (player) => Number(player.team_number) === 1
+  );
+
+  const team2Players = players.filter(
+    (player) => Number(player.team_number) === 2
+  );
+
+  const team1 = calculateBestBallHole({
+    players: team1Players,
+    useHandicap,
+    holes,
+  });
+
+  const team2 = calculateBestBallHole({
+    players: team2Players,
+    useHandicap,
+    holes,
+  });
+
+  if (!team1 || !team2) {
+    return null;
+  }
+
+  // Vegas requires a completed score
+  // from every player.
+
+  if (
+    [...team1.players, ...team2.players].some(
+      (player) => player.counting_score === null
+    )
+  ) {
+    return null;
+  }
+
+  const number1 = calculateVegasTeamNumber({
+    scores: team1.players.map(
+      (player) => player.counting_score
+    ),
+  });
+
+  const number2 = calculateVegasTeamNumber({
+    scores: team2.players.map(
+      (player) => player.counting_score
+    ),
+  });
+
+  if (!number1 || !number2) {
+    return null;
+  }
+
+  const score1 = number1.team_number;
+  const score2 = number2.team_number;
+
+  const difference = Math.abs(score1 - score2);
+
+  const winningTeam =
+    score1 === score2
+      ? null
+      : score1 < score2
+        ? 1
+        : 2;
+
+  return {
+    team1_number: score1,
+    team2_number: score2,
+    point_difference: difference,
+    winning_team: winningTeam,
+    tied: winningTeam === null,
+
+    team_points: {
+      1: winningTeam === 2 ? difference : 0,
+      2: winningTeam === 1 ? difference : 0,
+    },
+
+    individual_players: [
+      ...team1.players,
+      ...team2.players,
+    ],
+  };
+}
+
+// ============================================================
 // END OF GAME SCORING FOUNDATION
 // ============================================================
