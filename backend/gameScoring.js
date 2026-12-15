@@ -671,5 +671,262 @@ export function calculateIndividualHole({
 }
 
 // ============================================================
+// TEAM CONFIGURATION VALIDATION
+// ============================================================
+
+export function validateGameTeams({
+  format,
+  playersCount,
+  players = [],
+} = {}) {
+  const errors = [];
+  const count = Number(playersCount);
+
+  if (!isValidGameFormat(format)) {
+    return {
+      valid: false,
+      errors: ["Invalid game format"],
+      teams: [],
+    };
+  }
+
+  const definition = getGameDefinition(format);
+
+  if (!definition.allowedPlayers.includes(count)) {
+    errors.push("Invalid player count for this game");
+  }
+
+  if (
+    !Array.isArray(players) ||
+    players.length !== count
+  ) {
+    return {
+      valid: false,
+      errors: [
+        ...errors,
+        "Player count does not match player setup",
+      ],
+      teams: [],
+    };
+  }
+
+  const playerNumbers = players.map(
+    (player) => toNumber(player?.player_number)
+  );
+
+  if (
+    playerNumbers.some(
+      (number) =>
+        !Number.isInteger(number) ||
+        number < 1 ||
+        number > count
+    ) ||
+    new Set(playerNumbers).size !== count
+  ) {
+    errors.push("Invalid or duplicate player numbers");
+  }
+
+  // Individual games do not require teams.
+  // Wolf partnerships are selected during each hole.
+
+  if (
+    !definition.teamBased ||
+    format === GAME_FORMATS.WOLF
+  ) {
+    if (
+      players.some(
+        (player) => player?.team_number != null
+      )
+    ) {
+      errors.push(
+        "Fixed teams are not required for this game"
+      );
+    }
+
+    return {
+      valid: errors.length === 0,
+      errors,
+      teams: [],
+    };
+  }
+
+  const teamMap = new Map();
+
+  for (const player of players) {
+    const teamNumber = toNumber(
+      player?.team_number
+    );
+
+    if (
+      !Number.isInteger(teamNumber) ||
+      ![1, 2].includes(teamNumber)
+    ) {
+      errors.push(
+        `Player ${player?.player_number} requires a valid team`
+      );
+
+      continue;
+    }
+
+    if (!teamMap.has(teamNumber)) {
+      teamMap.set(teamNumber, []);
+    }
+
+    teamMap.get(teamNumber).push(
+      Number(player.player_number)
+    );
+  }
+
+  const teams = [...teamMap.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([teamNumber, members]) => ({
+      team_number: teamNumber,
+      player_numbers: members,
+      players_count: members.length,
+    }));
+
+  const sizes = teams
+    .map((team) => team.players_count)
+    .sort((a, b) => a - b);
+
+  const configuration = sizes.join(",");
+
+  const allowedConfigurations = {
+    match_play: ["1,1", "2,2"],
+    scramble: ["2", "3", "4", "2,2"],
+    ambrose: ["2", "3", "4", "2,2"],
+    best_ball: ["1,1", "1,2", "2,2"],
+    shamble: ["2", "3", "4", "2,2"],
+    vegas: ["2,2"],
+  };
+
+  const allowed =
+    allowedConfigurations[format] || [];
+
+  if (!allowed.includes(configuration)) {
+    errors.push(
+      `Invalid team configuration for ${definition.name}`
+    );
+  }
+
+  return {
+    valid: errors.length === 0,
+    errors,
+    teams,
+  };
+}
+
+
+// ============================================================
+// AMBROSE TEAM HANDICAP
+// ============================================================
+
+export function calculateAmbroseTeamHandicap({
+  playingHandicaps = [],
+} = {}) {
+  if (
+    !Array.isArray(playingHandicaps) ||
+    ![2, 3, 4].includes(
+      playingHandicaps.length
+    )
+  ) {
+    return null;
+  }
+
+  const handicaps = playingHandicaps.map(
+    toNumber
+  );
+
+  if (
+    handicaps.some(
+      (handicap) =>
+        handicap === null ||
+        !Number.isInteger(handicap)
+    )
+  ) {
+    return null;
+  }
+
+  const combinedHandicap = handicaps.reduce(
+    (total, handicap) => total + handicap,
+    0
+  );
+
+  const divisor = handicaps.length * 2;
+
+  const teamHandicap =
+    combinedHandicap / divisor;
+
+  return {
+    playersCount: handicaps.length,
+    combinedHandicap,
+    divisor,
+    teamHandicap: Number(
+      teamHandicap.toFixed(3)
+    ),
+  };
+}
+
+
+// ============================================================
+// SCRAMBLE HOLE SCORING
+// ============================================================
+
+export function calculateScrambleHole({
+  teamGrossStrokes,
+  par,
+} = {}) {
+  if (
+    !isValidGrossScore(teamGrossStrokes)
+  ) {
+    return null;
+  }
+
+  const gross = Number(teamGrossStrokes);
+
+  return {
+    teamGrossStrokes: gross,
+
+    par: isValidPar(par)
+      ? Number(par)
+      : null,
+
+    teamScoreToPar: isValidPar(par)
+      ? gross - Number(par)
+      : null,
+  };
+}
+
+
+// ============================================================
+// AMBROSE ROUND SCORING
+// ============================================================
+
+export function calculateAmbroseRound({
+  teamGrossStrokes,
+  teamHandicap,
+} = {}) {
+  const gross = toNumber(teamGrossStrokes);
+  const handicap = toNumber(teamHandicap);
+
+  if (
+    gross === null ||
+    !Number.isInteger(gross) ||
+    gross < 1 ||
+    handicap === null
+  ) {
+    return null;
+  }
+
+  return {
+    teamGrossStrokes: gross,
+    teamHandicap: handicap,
+    teamNetStrokes: Number(
+      (gross - handicap).toFixed(3)
+    ),
+  };
+}
+
+// ============================================================
 // END OF GAME SCORING FOUNDATION
 // ============================================================
