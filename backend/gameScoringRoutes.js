@@ -9,9 +9,12 @@ import {
   getAvailableGameFormats,
   getGameDefinition,
   isValidGameFormat,
-  validateGameSetup,
+    validateGameSetup,
   normaliseHandicap,
   calculatePlayingHandicap,
+  validateGameTeams,
+  calculateAmbroseTeamHandicap,
+  calculateMatchPlayHandicaps,
 } from "./gameScoring.js";
 
 import {
@@ -767,17 +770,27 @@ if (
   }
 }
 
-      // ======================================================
+           // ======================================================
       // TEAM ASSIGNMENT PREVIEW
       // ======================================================
 
       let teamNumber = null;
 
       if (
-        definition.teamBased &&
         input.team_number !== undefined &&
         input.team_number !== null
       ) {
+        if (
+          !definition.teamBased ||
+          format === "wolf"
+        ) {
+          return res.status(400).json({
+            ok: false,
+            error: "fixed_teams_not_allowed",
+            player_number: playerNumber,
+          });
+        }
+
         const suppliedTeam = Number(
           input.team_number
         );
@@ -787,8 +800,7 @@ if (
             typeof input.team_number
           ) ||
           !Number.isInteger(suppliedTeam) ||
-          suppliedTeam < 1 ||
-          suppliedTeam > 4
+          ![1, 2].includes(suppliedTeam)
         ) {
           return res.status(400).json({
             ok: false,
@@ -843,6 +855,133 @@ handicap_source: handicapSource,
       });
     }
 
+        // ========================================================
+    // VALIDATE TEAM CONFIGURATION
+    // ========================================================
+
+    const teamValidation = validateGameTeams({
+      format,
+      playersCount: resolvedPlayers.length,
+      players: resolvedPlayers,
+    });
+
+    const teamSetupComplete =
+      teamValidation.valid;
+
+    const previewTeams = teamValidation.teams.map(
+      (team) => ({
+        ...team,
+
+        player_names: team.player_numbers.map(
+          (number) =>
+            resolvedPlayers.find(
+              (player) =>
+                player.player_number === number
+            )?.player_name || `Player ${number}`
+        ),
+
+        team_handicap: null,
+        handicap_calculation: null,
+      })
+    );
+
+    // ========================================================
+    // FORMAT-SPECIFIC HANDICAPS
+    // ========================================================
+
+    let formatHandicapSetupComplete =
+      missingHandicaps.length === 0;
+
+    // AMBROSE
+
+    if (format === "ambrose") {
+      if (
+        teamSetupComplete &&
+        missingHandicaps.length === 0
+      ) {
+        for (const team of previewTeams) {
+          const teamPlayers = resolvedPlayers.filter(
+            (player) =>
+              team.player_numbers.includes(
+                player.player_number
+              )
+          );
+
+          const result =
+            calculateAmbroseTeamHandicap({
+              playingHandicaps: teamPlayers.map(
+                (player) =>
+                  player.playing_handicap
+              ),
+            });
+
+          if (!result) {
+            formatHandicapSetupComplete = false;
+            continue;
+          }
+
+          team.team_handicap =
+            result.teamHandicap;
+
+          team.handicap_calculation = {
+            combined_handicap:
+              result.combinedHandicap,
+
+            divisor: result.divisor,
+
+            method: "combined_team_handicap",
+          };
+        }
+      } else {
+        formatHandicapSetupComplete = false;
+      }
+    }
+
+    // MATCH PLAY
+
+    if (format === "match_play") {
+      for (const player of resolvedPlayers) {
+        player.match_play_handicap = null;
+      }
+
+      if (
+        useHandicap &&
+        missingHandicaps.length === 0
+      ) {
+        const matchHandicaps =
+          calculateMatchPlayHandicaps({
+            players: resolvedPlayers,
+          });
+
+        if (!matchHandicaps) {
+          formatHandicapSetupComplete = false;
+        } else {
+          for (const player of resolvedPlayers) {
+            const result = matchHandicaps.find(
+              (item) =>
+                item.player_number ===
+                player.player_number
+            );
+
+            player.match_play_handicap =
+              result?.match_play_handicap ?? null;
+          }
+        }
+      }
+    }
+
+    // ========================================================
+    // OVERALL PREVIEW COMPLETION
+    // ========================================================
+
+    const setupComplete =
+      teamSetupComplete &&
+      formatHandicapSetupComplete &&
+      (
+        format === "stroke_play" ||
+        courseSnapshot !== null
+      );
+
     // ========================================================
     // RETURN GAME PREVIEW
     // ========================================================
@@ -850,7 +989,18 @@ handicap_source: handicapSource,
     return res.json({
       ok: true,
 
-      preview_only: true,
+            preview_only: true,
+
+      setup_complete: setupComplete,
+
+      team_setup_complete: teamSetupComplete,
+
+      team_setup_errors: teamValidation.errors,
+
+      format_handicap_setup_complete:
+        formatHandicapSetupComplete,
+
+      teams: previewTeams,
 
 handicap_setup_complete:
   missingHandicaps.length === 0,
@@ -875,7 +1025,25 @@ rules_version: GAME_RULES_VERSION,
 
         use_handicap: useHandicap,
 
-        team_based: definition.teamBased,
+                team_based: definition.teamBased,
+
+        fixed_teams_required:
+          definition.teamBased &&
+          format !== "wolf",
+
+        rotating_teams:
+          format === "wolf",
+
+        handicap_requirement:
+          definition.handicap,
+
+        allowed_players:
+          definition.allowedPlayers,
+
+        nine_loop:
+          Number(holes) === 9
+            ? nine_loop
+            : null,
 
         individual_scoring:
           definition.individualScoring,
