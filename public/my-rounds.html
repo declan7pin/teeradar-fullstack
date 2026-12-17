@@ -13117,8 +13117,10 @@ const displayName =
         courseAutoList.style.display =
           "none";
 
-        courseAutoList.innerHTML =
+                courseAutoList.innerHTML =
           "";
+
+        window.TeeRadarGamePreview?.courseSelected();
 
         await refreshNinesAndTeesUI();
       }
@@ -13937,6 +13939,8 @@ if (!currentRoundId) {
 
               refreshLinkedStatus();
 
+              window.TeeRadarGamePreview?.refreshPlayers();
+
               if (currentRoundId) {
                 saveNamesForRound(
                   currentRoundId
@@ -13971,6 +13975,8 @@ if (!currentRoundId) {
           null;
 
         refreshLinkedStatus();
+
+        window.TeeRadarGamePreview?.refreshPlayers();
 
         if (currentRoundId) {
           saveNamesForRound(
@@ -14012,8 +14018,10 @@ if (!currentRoundId) {
     wrap.appendChild(friendList);
     wrap.appendChild(status);
 
-    namesGrid.appendChild(wrap);
+        namesGrid.appendChild(wrap);
   }
+
+  window.TeeRadarGamePreview?.refreshPlayers();
 }
 
     // -----------------------------
@@ -14118,6 +14126,8 @@ if (!currentRoundId) {
         teeWrap.style.display = "none";
         syncNineLoopVisibility();
       }
+
+            window.TeeRadarGamePreview?.syncCourseControls();
 
       // ✅ IMPORTANT:
       // DO NOT call renderScorecard() from here — renderScorecard() already calls refreshNinesAndTeesUI()
@@ -18970,7 +18980,19 @@ if (roundModeExitBtn) {
   // Start live shared scorecard synchronisation.
   startLiveScoreSync();
 }
-async function createRound(){
+    async function createRound(){
+
+  // Prevent preview-only game modes from
+  // creating an ordinary Stroke Play round.
+  if (window.TeeRadarGamePreview?.blocksCreation()) {
+    setToast(
+      leftToast,
+      "This game is preview only. Select Stroke Play to create a normal round.",
+      false
+    );
+    return;
+  }
+
   const course = String(courseEl.value || "").trim();
   const state = String(stateEl.value || "WA").trim().toUpperCase();
   const holes = Number(holesEl.value || 18);
