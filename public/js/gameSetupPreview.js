@@ -5,11 +5,6 @@
 (() => {
   "use strict";
 
-  if (
-    new URLSearchParams(location.search)
-      .get("gamePreview") !== "1"
-  ) return;
-
   const $ = id => document.getElementById(id);
 
   // Insert only in the opt-in preview.
