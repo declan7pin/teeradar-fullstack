@@ -675,6 +675,24 @@ let originalNineControl = null;
     ).trim();
   }
 
+  function normaliseNamedNine(value, club) {
+
+  const name = normaliseCourseName(value);
+
+  // TeeRadar uses Lakes.
+  // GolfAPI uses Lake.
+
+  if (
+    club === "collier park" &&
+    name === "lakes"
+  ) {
+    return "lake";
+  }
+
+  return name;
+
+}
+
   function parseNamedLayoutLabel(value) {
     const raw = String(value || "").trim();
 
@@ -693,9 +711,9 @@ let originalNineControl = null;
     const club = normaliseClub(match[1]);
 
     const names = match[2]
-      .split(/\s*[+/]\s*/)
-      .map(normaliseCourseName)
-      .filter(Boolean);
+  .split(/\s*[+/]\s*/)
+  .map(name => normaliseNamedNine(name, club))
+  .filter(Boolean);
 
     return club && names.length
       ? { club, names }
@@ -744,7 +762,7 @@ let originalNineControl = null;
       }
 
       const name =
-        normaliseCourseName(value);
+  normaliseNamedNine(value, club);
 
       if (
         !name ||
