@@ -154,9 +154,9 @@
         display:block !important;
       }
 
-      #createFormPanel.tr-game-course #ninesWrap {
-        display:none !important;
-      }
+      #createFormPanel.tr-game-course:not(.tr-game-named) #ninesWrap {
+  display:none !important;
+}
 
       #createFormPanel.tr-game-course #nineLoopWrap {
         display:none !important;
@@ -310,9 +310,15 @@
   ]);
 
   let courseId = null;
-  let courseSelectionConfirmed = false;
-  let fixedNine = "";
-  let originalNineControl = null;
+let courseSelectionConfirmed = false;
+
+let selectedDirectoryId = null;
+let namedLayout = null;
+let courseLayoutKey = null;
+let layoutPending = false;
+
+let fixedNine = "";
+let originalNineControl = null;
 
   let selectedCourseLabel = "";
   let selectedCourseState = "";
@@ -658,20 +664,523 @@
 
   }
 
+    // ============================================================
+  // NAMED COURSE LAYOUT RESOLUTION
+  // ============================================================
+
+  function normaliseClub(value) {
+    return normaliseCourseName(value).replace(
+      /\s+golf(?:\s+(?:club|course|complex|links))?$/,
+      ""
+    ).trim();
+  }
+
+  function parseNamedLayoutLabel(value) {
+    const raw = String(value || "").trim();
+
+    const match = raw.match(
+      /^(.*?)\s+[-–—]+(?:\s*[-–—]+)*\s+(.+)$/
+    );
+
+    if (!match || savedCourseDetails(raw).fixedNine) {
+      return null;
+    }
+
+    if (/^(?:9|18)\s*holes?$/i.test(match[2].trim())) {
+      return null;
+    }
+
+    const club = normaliseClub(match[1]);
+
+    const names = match[2]
+      .split(/\s*[+/]\s*/)
+      .map(normaliseCourseName)
+      .filter(Boolean);
+
+    return club && names.length
+      ? { club, names }
+      : null;
+  }
+
+  function currentNamedLayout() {
+
+    // An explicit GolfAPI selection already identifies
+    // its exact course layout.
+
+    if (selectedDirectoryId || !courseSelectionConfirmed) {
+      return null;
+    }
+
+    if (savedCourseDetails(selectedCourseLabel).fixedNine) {
+      return null;
+    }
+
+    const selected =
+      parseNamedLayoutLabel(selectedCourseLabel);
+
+    const club =
+      selected?.club ||
+      normaliseClub(
+        savedCourseDetails(selectedCourseLabel).baseName
+      );
+
+    const holes = Number(holesEl.value);
+
+    function readNine(id) {
+
+      const value =
+        String($(id)?.value || "").trim();
+
+      const parsed =
+        parseNamedLayoutLabel(value);
+
+      if (parsed) {
+
+        return parsed.club === club &&
+          parsed.names.length === 1
+          ? parsed.names[0]
+          : "";
+
+      }
+
+      const name =
+        normaliseCourseName(value);
+
+      if (
+        !name ||
+        normaliseClub(value) === club ||
+        /\b(?:front|back)\s+(?:9|nine)(?:\s+holes?)?$/.test(name) ||
+        /\b(?:9|18)\s+holes?$/.test(name) ||
+        /\bgolf\b/.test(name)
+      ) {
+        return "";
+      }
+
+      return name;
+
+    }
+
+    // Reuse the original named-nine dropdowns.
+
+    if ($("ninesWrap")?.style?.display === "block") {
+
+      const names = holes === 9
+        ? [readNine("nineSingle")]
+        : [
+            readNine("nineFront"),
+            readNine("nineBack")
+          ];
+
+      if (names.every(Boolean)) {
+
+        return {
+          club,
+          names,
+          holes
+        };
+
+      }
+
+    }
+
+    if (
+      selected &&
+      (holes === 9 || selected.names.length === 2)
+    ) {
+
+      return {
+        club,
+
+        names:
+          selected.names.length === holes / 9
+            ? selected.names
+            : [],
+
+        holes
+      };
+
+    }
+
+    return null;
+
+  }
+
+  async function cachedGameCourse(id) {
+
+    const data = await api(
+      "/api/game-scoring/course/" +
+        encodeURIComponent(id),
+      {
+        cache: "no-store"
+      }
+    );
+
+    if (
+      !data?.ok ||
+      !data.course ||
+      String(data.course.course_id) !== id
+    ) {
+
+      throw new Error(
+        "Game course data unavailable."
+      );
+
+    }
+
+    return data.course;
+
+  }
+
+  async function resolveNamedCourse(spec, state, request) {
+
+    if (
+      !spec.club ||
+      ![9, 18].includes(spec.holes) ||
+      spec.names.length !== spec.holes / 9
+    ) {
+
+      throw new Error(
+        "Select the exact named nine or both nines in playing order."
+      );
+
+    }
+
+    const data = await api(
+      "/api/gps/search?q=" +
+        encodeURIComponent(spec.club) +
+        "&country=AU&state=" +
+        encodeURIComponent(state),
+      {
+        cache: "no-store"
+      }
+    );
+
+    if (
+      request !== courseRequest ||
+      !active()
+    ) return null;
+
+    const entries = [];
+    const clubNames = new Set();
+
+    for (const c of data?.courses || []) {
+
+      const rawClub =
+        c.club ||
+        c.clubName ||
+        c.club_name;
+
+      if (
+        normaliseClub(rawClub) !== spec.club
+      ) continue;
+
+      clubNames.add(
+        normaliseCourseName(rawClub)
+      );
+
+      const id = String(
+        c.provider_course_id ||
+        c.courseID ||
+        c.id ||
+        ""
+      ).trim();
+
+      const title = String(
+        c.course ||
+        c.courseName ||
+        c.course_name ||
+        ""
+      );
+
+      const names = title
+        .split("+")
+        .map(normaliseCourseName)
+        .filter(Boolean);
+
+      const holes = Number(
+        c.numHoles ??
+        c.holes ??
+        c.num_holes
+      );
+
+      if (id && names.length) {
+
+        entries.push({
+          id,
+          title,
+          names,
+          holes
+        });
+
+      }
+
+    }
+
+    if (clubNames.size > 1) {
+
+      throw new Error(
+        "Multiple clubs match this saved course. Select its exact directory entry."
+      );
+
+    }
+
+    const candidates = [];
+
+    for (const c of entries) {
+
+      if (spec.holes === 18) {
+
+        // Never reverse or substitute an 18-hole layout.
+
+        if (
+          c.holes === 18 &&
+          c.names.length === 2 &&
+          c.names[0] === spec.names[0] &&
+          c.names[1] === spec.names[1]
+        ) {
+
+          candidates.push({
+            ...c,
+            loop: "",
+            priority: 0
+          });
+
+        }
+
+      } else {
+
+        const name = spec.names[0];
+
+        // Prefer a dedicated nine-hole course.
+
+        if (
+          c.holes === 9 &&
+          c.names.length === 1 &&
+          c.names[0] === name
+        ) {
+
+          candidates.push({
+            ...c,
+            loop: "front",
+            priority: 0
+          });
+
+        } else if (
+          c.holes === 18 &&
+          c.names.length === 2
+        ) {
+
+          // Prefer repeated nines:
+          // Pines + Pines, Island + Island, etc.
+
+          if (
+            c.names[0] === name &&
+            c.names[1] === name
+          ) {
+
+            candidates.push({
+              ...c,
+              loop: "front",
+              priority: 1
+            });
+
+          } else if (c.names[0] === name) {
+
+            candidates.push({
+              ...c,
+              loop: "front",
+              priority: 2
+            });
+
+          } else if (c.names[1] === name) {
+
+            candidates.push({
+              ...c,
+              loop: "back",
+              priority: 3
+            });
+
+          }
+
+        }
+
+      }
+
+    }
+
+    if (!candidates.length) {
+
+      throw new Error(
+        "No exact GolfAPI layout matches the selected nines."
+      );
+
+    }
+
+    candidates.sort((a, b) =>
+      a.priority - b.priority ||
+      a.title.localeCompare(b.title) ||
+      a.id.localeCompare(b.id)
+    );
+
+    const bestPriority =
+      candidates[0].priority;
+
+    const preferredIds = new Set(
+      candidates
+        .filter(c => c.priority === bestPriority)
+        .map(c => c.id)
+    );
+
+    if (
+      bestPriority <= 1 &&
+      preferredIds.size > 1
+    ) {
+
+      throw new Error(
+        "Multiple matching layouts found. Select the exact GolfAPI directory entry."
+      );
+
+    }
+
+    const tried = new Set();
+
+    for (const c of candidates) {
+
+      if (
+        request !== courseRequest ||
+        !active()
+      ) return null;
+
+      if (tried.has(c.id)) continue;
+
+      tried.add(c.id);
+
+      try {
+
+        const cached =
+          await cachedGameCourse(c.id);
+
+        if (
+          request !== courseRequest ||
+          !active()
+        ) return null;
+
+        const actualNames = String(
+          cached.course_name || ""
+        )
+          .split("+")
+          .map(normaliseCourseName)
+          .filter(Boolean);
+
+        // Confirm the cached course matches
+        // the exact directory layout.
+
+        if (
+          normaliseClub(cached.club_name) !== spec.club ||
+          Number(cached.num_holes) !== c.holes ||
+          JSON.stringify(actualNames) !==
+            JSON.stringify(c.names)
+        ) {
+
+          throw new Error(
+            "Cached course layout does not match the selected nines."
+          );
+
+        }
+
+        return {
+          id: c.id,
+          fixedNine: c.loop,
+          course: cached
+        };
+
+      } catch (err) {
+
+        if (
+          request !== courseRequest ||
+          !active()
+        ) return null;
+
+        // Only try another candidate when
+        // the exact layout is not cached.
+
+        if (
+          err?.data?.error !==
+          "course_data_not_loaded"
+        ) throw err;
+
+      }
+
+    }
+
+    throw new Error(
+      "The matching GolfAPI layout is not loaded yet. Select its directory entry to load it."
+    );
+
+  }
+
+  // ============================================================
+  // SYNCHRONISE GAME COURSE
+  // ============================================================
+
+  function syncGameCourse(force = false) {
+
+    if (
+      !active() ||
+      !courseSelectionConfirmed ||
+      layoutPending
+    ) return;
+
+    const spec =
+      currentNamedLayout();
+
+    const key = JSON.stringify([
+      selectedDirectoryId,
+      selectedCourseLabel,
+      selectedCourseState,
+      spec
+    ]);
+
+    if (
+      key === courseLayoutKey &&
+      !force
+    ) {
+
+      safeRender();
+      return;
+
+    }
+
+    restoreTee();
+    restoreNine();
+
+    courseLayoutKey = key;
+    namedLayout = spec;
+
+    courseId =
+      selectedDirectoryId;
+
+    fixedNine =
+      savedCourseDetails(
+        selectedCourseLabel
+      ).fixedNine;
+
+    sharedTee = "";
+
+    void loadCourse();
+
+  }
+
   // ============================================================
   // LOAD GAME COURSE DATA
   // ============================================================
 
   async function loadCourse() {
 
-    const request =
-      ++courseRequest;
+    const request = ++courseRequest;
 
-    const label =
-      selectedCourseLabel;
-
-    const state =
-      selectedCourseState;
+    const label = selectedCourseLabel;
+    const state = selectedCourseState;
 
     restoreTee();
     restoreNine();
@@ -694,9 +1203,29 @@
     try {
 
       let id = courseId;
+      let loadedCourse = null;
 
-      // Existing saved course without
-      // a GolfAPI provider ID.
+      if (namedLayout) {
+
+        const resolved =
+          await resolveNamedCourse(
+            namedLayout,
+            state,
+            request
+          );
+
+        if (
+          !resolved ||
+          request !== courseRequest ||
+          !active()
+        ) return;
+
+        id = resolved.id;
+        fixedNine = resolved.fixedNine;
+        courseId = id;
+        loadedCourse = resolved.course;
+
+      }
 
       if (!id) {
 
@@ -711,44 +1240,26 @@
           !active()
         ) return;
 
-        id =
-          resolved.id;
-
-        fixedNine =
-          resolved.fixedNine;
-
-        courseId =
-          id;
+        id = resolved.id;
+        fixedNine = resolved.fixedNine;
+        courseId = id;
 
       }
 
-      const data = await api(
-        "/api/game-scoring/course/" +
-          encodeURIComponent(id),
-        {
-          cache: "no-store"
-        }
-      );
+      if (!loadedCourse) {
+
+        loadedCourse =
+          await cachedGameCourse(id);
+
+      }
 
       if (
         request !== courseRequest
       ) return;
 
       if (
-        !data?.ok ||
-        !data.course ||
-        String(data.course.course_id) !== id
-      ) {
-
-        throw new Error(
-          "Game course data unavailable."
-        );
-
-      }
-
-      if (
         fixedNine === "back" &&
-        Number(data.course.num_holes) !== 18
+        Number(loadedCourse.num_holes) !== 18
       ) {
 
         throw new Error(
@@ -757,7 +1268,7 @@
 
       }
 
-      course = data.course;
+      course = loadedCourse;
 
     } catch (err) {
 
@@ -791,11 +1302,20 @@
     restoreTee();
     restoreNine();
 
-    courseId =
+    selectedDirectoryId =
       id ? String(id) : null;
+
+    courseId =
+      selectedDirectoryId;
 
     courseSelectionConfirmed =
       confirmed;
+
+    namedLayout = null;
+    courseLayoutKey = null;
+
+    layoutPending =
+      confirmed && !id;
 
     selectedCourseLabel =
       courseEl.value.trim();
@@ -822,10 +1342,11 @@
 
     if (
       active() &&
-      confirmed
+      confirmed &&
+      !layoutPending
     ) {
 
-      void loadCourse();
+      syncGameCourse();
 
     }
 
@@ -854,6 +1375,7 @@
     if (
       active() &&
       course &&
+      !namedLayout &&
       fixedNine &&
       Number(holesEl.value) === 9 &&
       Number(course.num_holes) === 18
@@ -868,14 +1390,7 @@
 
       }
 
-      // A named saved Front/Back 9
-      // represents a specific layout.
-      // Selecting the full 18-hole course
-      // allows either nine to be chosen.
-
-      nine.value =
-        fixedNine;
-
+      nine.value = fixedNine;
       nine.disabled = true;
 
     } else {
@@ -1110,9 +1625,15 @@
 
     function courseStatus() {
 
-    const showNine =
-      Number(holesEl.value) === 9 &&
-      Number(course?.num_holes) === 18;
+  const showNine =
+    !namedLayout &&
+    Number(holesEl.value) === 9 &&
+    Number(course?.num_holes) === 18;
+
+  form.classList.toggle(
+    "tr-game-named",
+    Boolean(namedLayout)
+  );
 
     form.classList.toggle(
       "tr-game-course",
@@ -1132,10 +1653,15 @@
 
     let status = "";
 
-    if (courseLoading) {
+if (layoutPending) {
 
-      status =
-        "Loading course tees and ratings…";
+  status =
+    "Updating course layout…";
+
+} else if (courseLoading) {
+
+  status =
+    "Loading course tees and ratings…";
 
     } else if (courseError) {
 
@@ -1716,9 +2242,14 @@
       );
 
             restoreTee();
-      restoreNine();
+restoreNine();
 
-      document
+form.classList.toggle(
+  "tr-game-named",
+  false
+);
+
+document
         .querySelectorAll(
           "#namesGrid .tr-game-player"
         )
@@ -1821,13 +2352,34 @@
 
   function validatedPayload() {
 
-    if (!active()) {
+  if (!active()) {
 
-      throw new Error(
-        "Select a game format."
-      );
+    throw new Error(
+      "Select a game format."
+    );
 
-    }
+  }
+
+  if (layoutPending) {
+
+    throw new Error(
+      "Wait for the course layout to finish updating."
+    );
+
+  }
+
+  if (
+    JSON.stringify(namedLayout) !==
+    JSON.stringify(currentNamedLayout())
+  ) {
+
+    syncGameCourse();
+
+    throw new Error(
+      "Course layout changed. Wait for the new course data."
+    );
+
+  }
 
     if (
       !(
@@ -2372,11 +2924,19 @@
 
     syncCourseControls() {
 
-      if (active()) {
-        safeRender();
-      }
+  layoutPending = false;
 
-    },
+  if (active()) {
+
+    syncGameCourse(
+      !course &&
+      !courseLoading &&
+      !courseError
+    );
+
+  }
+
+},
 
     // Prevent alternative games from
     // accidentally creating legacy rounds.
@@ -2410,15 +2970,13 @@
 
       refresh();
 
-            if (
-        active() &&
-        courseSelectionConfirmed &&
-        !course
-      ) {
+         if (active()) {
 
-        void loadCourse();
+  syncGameCourse(
+    !course && !courseLoading
+  );
 
-      }
+}
     }
   );
 
@@ -2463,16 +3021,43 @@
     true
   );
 
-  holesEl.addEventListener(
+  function layoutChanged() {
+
+  if (
+    courseSelectionConfirmed &&
+    !selectedDirectoryId
+  ) {
+
+    layoutPending = true;
+
+    courseRequest++;
+    courseLoading = false;
+
+  }
+
+  if (active()) {
+    refresh();
+  }
+
+}
+
+holesEl.addEventListener(
+  "change",
+  layoutChanged
+);
+
+for (const id of [
+  "nineSingle",
+  "nineFront",
+  "nineBack"
+]) {
+
+  $(id)?.addEventListener(
     "change",
-    () => {
-
-      if (active()) {
-        refresh();
-      }
-
-    }
+    layoutChanged
   );
+
+}
 
   courseEl.addEventListener(
     "input",
@@ -2495,12 +3080,10 @@
     );
 
   $("trGameRetryCourse")
-    .addEventListener(
-      "click",
-      () => {
-        void loadCourse();
-      }
-    );
+  .addEventListener(
+    "click",
+    () => syncGameCourse(true)
+  );
 
   // ============================================================
   // EXISTING CREATE ROUND BUTTON
