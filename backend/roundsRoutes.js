@@ -729,7 +729,8 @@ async function getRoundWithHoles(roundId) {
    players_count, player_names, player_user_ids,
    shared_upcoming_round_id,
    linked_master_round_id,
-   linked_player_number
+linked_player_number,
+finished_at
     FROM rounds
     WHERE id = $1
     LIMIT 1;
@@ -1269,7 +1270,7 @@ async function recalculateTeeRadarHandicap(userId) {
       date: new Date(r.created_at || 0).getTime(),
       diff: handicapDiffFromRound(r),
     }))
-    .filter((r) => Number.isFinite(Number(r.diff)))
+    .filter((r) => Number.isFinite(r.diff))
     .sort((a, b) => b.date - a.date);
   console.log("🏌️ HANDICAP DEBUG", {
   userId,
@@ -3718,6 +3719,7 @@ router.get("/", requireAuth, async (req, res) => {
           r.player_names,
           r.player_user_ids,
           r.shared_upcoming_round_id,
+          r.finished_at,
 
           CASE
             WHEN r.user_id = $1
@@ -3874,13 +3876,14 @@ router.get("/", requireAuth, async (req, res) => {
     // player has completed EVERY hole.
     // -------------------------------------------------
     const rounds =
-      allRounds.filter(
-        (round) =>
-          round.is_complete === true ||
-          String(
-            round.is_complete
-          ).toLowerCase() === "true"
-      );
+  allRounds.filter(
+    (round) =>
+      Boolean(round.finished_at) ||
+      round.is_complete === true ||
+      String(
+        round.is_complete
+      ).toLowerCase() === "true"
+  );
 
     // -------------------------------------------------
     // ROUND IN PROGRESS
@@ -3889,16 +3892,16 @@ router.get("/", requireAuth, async (req, res) => {
     // master scorecard remains here for everybody.
     // -------------------------------------------------
     const activeRounds =
-      allRounds.filter(
-        (round) =>
-          !(
-            round.is_complete === true ||
-            String(
-              round.is_complete
-            ).toLowerCase() ===
-              "true"
-          )
-      );
+  allRounds.filter(
+    (round) =>
+      !round.finished_at &&
+      !(
+        round.is_complete === true ||
+        String(
+          round.is_complete
+        ).toLowerCase() === "true"
+      )
+  );
 
     console.log(
       "🏌️ GET /api/rounds",
@@ -4939,6 +4942,75 @@ router.post("/from-upcoming/:upcomingId", requireAuth, async (req, res) => {
       ok: false,
       error: "internal error",
       detail: err?.message,
+    });
+  }
+});
+
+// -------------------------------------------------
+// Save and finish a round, including incomplete rounds.
+// Does not modify scores, putts or tracked shots.
+// -------------------------------------------------
+router.post("/:id/finish", requireAuth, async (req, res) => {
+  try {
+    const userId = Number(req.user?.id);
+    const roundId = Number(req.params.id);
+
+    if (!Number.isInteger(userId) || userId <= 0) {
+      return res.status(401).json({
+        ok: false,
+        error: "unauthorised"
+      });
+    }
+
+    if (!Number.isInteger(roundId) || roundId <= 0) {
+      return res.status(400).json({
+        ok: false,
+        error: "invalid round id"
+      });
+    }
+
+    const access = await getRoundViewerAccess(
+      roundId,
+      userId
+    );
+
+    if (!access.can_access || !access.is_owner) {
+      return res.status(403).json({
+        ok: false,
+        error: "Only the round owner can finish this shared round."
+      });
+    }
+
+    const result = await db.query(
+      `
+      UPDATE rounds
+      SET finished_at = COALESCE(finished_at, NOW())
+      WHERE id = $1
+        AND user_id = $2
+        AND linked_master_round_id IS NULL
+      RETURNING id, finished_at;
+      `,
+      [roundId, userId]
+    );
+
+    if (!result.rows.length) {
+      return res.status(404).json({
+        ok: false,
+        error: "round not found"
+      });
+    }
+
+    return res.json({
+      ok: true,
+      round: result.rows[0]
+    });
+
+  } catch (err) {
+    console.error("Finish round failed:", err);
+
+    return res.status(500).json({
+      ok: false,
+      error: "Could not finish round"
     });
   }
 });
