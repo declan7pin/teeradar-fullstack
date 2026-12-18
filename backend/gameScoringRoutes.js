@@ -362,7 +362,7 @@ router.get("/course/:courseId", async (req, res) => {
 //
 // ============================================================
 
-router.post("/preview", async (req, res) => {
+export async function previewGameSetup(req, res) {
   try {
     const requesterUserId = Number(req.user?.id);
 
@@ -1071,6 +1071,8 @@ rules_version: GAME_RULES_VERSION,
       error: "internal_error",
     });
   }
-});
+}
+
+router.post("/preview", previewGameSetup);
 
 export default router;
