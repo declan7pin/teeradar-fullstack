@@ -1249,8 +1249,15 @@ if (userIds.length) {
         AND rp.user_id = ru.user_id
 
       WHERE
-        r.linked_master_round_id IS NULL
-    ),
+  r.linked_master_round_id IS NULL
+
+  AND NOT EXISTS (
+    SELECT 1
+    FROM round_games game_guard
+    WHERE game_guard.round_id = r.id
+      AND game_guard.game_format <> 'stroke_play'
+  )
+),
 
     round_progress AS (
       SELECT
@@ -1460,12 +1467,19 @@ router.get("/users/:id/activity", async (req, res) => {
           AND rp.user_id = $1
 
         WHERE
-          r.linked_master_round_id IS NULL
+  r.linked_master_round_id IS NULL
 
-          AND (
-            r.user_id = $1
-            OR rp.user_id = $1
-          )
+  AND NOT EXISTS (
+    SELECT 1
+    FROM round_games game_guard
+    WHERE game_guard.round_id = r.id
+      AND game_guard.game_format <> 'stroke_play'
+  )
+
+  AND (
+    r.user_id = $1
+    OR rp.user_id = $1
+  )
       ),
 
       round_progress AS (
