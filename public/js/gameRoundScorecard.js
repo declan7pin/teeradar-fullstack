@@ -298,93 +298,64 @@
   // GAME ROUND LIST
   // ==========================================================
 
-  async function refreshList(first = false) {
+    async function refreshList(first = false) {
+    const serial = ++listSerial;
+
     try {
       const data = await request("");
 
       if (!data?.ok || !Array.isArray(data.rounds)) {
-        throw new Error(
-          "Unexpected game list response."
-        );
+        throw new Error("Unexpected game list response.");
       }
 
-      if (!sameAccount()) return false;
+      if (serial !== listSerial || !sameAccount()) {
+        return false;
+      }
+
+      const changed = !enabled;
 
       enabled = true;
-      panel.hidden = false;
-      list.replaceChildren();
+      gameRows = data.rounds;
 
-      if (!data.rounds.length) {
-        list.append(
-          el("p", "No game rounds yet.", "muted")
-        );
+      if (changed) {
+        window.TeeRadarGamePreview?.refreshPlayers?.();
       }
 
-      for (const r of data.rounds) {
-        const row = el(
-          "div",
-          null,
-          "trg-box trg-listrow"
-        );
-
-        const bar = el("div", null, "trg-bar");
-        const text = el("div");
-
-        text.append(
-          el(
-            "strong",
-            names[r.game_format] || r.game_format
-          ),
-          el(
-            "p",
-            (r.course || "") +
-              " · " + r.holes + " holes",
-            "muted"
-          )
-        );
-
-        bar.append(
-          text,
-          button(
-            r.finished_at ? "View" : "Open",
-            () => openRound(r.round_id)
-          )
-        );
-
-        row.append(bar);
-        list.append(row);
-      }
+      renderLists();
 
       return true;
 
     } catch (err) {
-      if (
-        first ||
-        err.status === 401 ||
-        err.status === 404
-      ) {
-        enabled = false;
-        panel.hidden = true;
+      if (serial !== listSerial) return false;
 
-      } else {
-        setStatus(err.message);
+      if (first || err.status === 401 || err.status === 404) {
+        enabled = false;
+        gameRows = [];
+
+        document.querySelectorAll(".tr-game-list-item")
+          .forEach(n => n.remove());
       }
 
       return false;
     }
   }
 
-  const ready = refreshList(true);
-
-  // ==========================================================
-  // OPEN GAME
-  // ==========================================================
+  let gameRows = [];
+  let listSerial = 0;
 
   async function openRound(id, internal = false) {
     if (
       (!internal && busy) ||
+      closing ||
+      root.classList.contains("round-mode") ||
       !protectDraft()
-    ) return;
+    ) {
+      if (internal) {
+        throw new Error("Close the current round first.");
+      }
+
+      return;
+    }
 
     busy = true;
 
@@ -396,9 +367,7 @@
       const data = await request("/" + id);
 
       if (!data?.ok || !data.round || !data.summary) {
-        throw new Error(
-          "Unexpected game scorecard response."
-        );
+        throw new Error("Unexpected game scorecard response.");
       }
 
       round = data.round;
@@ -418,17 +387,22 @@
 
       dirty = false;
 
+      mountRound();
       render();
 
       setStatus("");
 
-      card.scrollIntoView({
-        behavior: "smooth",
-        block: "start"
-      });
-
     } catch (err) {
-      setStatus(err.message);
+      if (isOpen()) {
+        await exitGame(true);
+      } else {
+        round = null;
+        summary = null;
+      }
+
+      if (internal) throw err;
+
+      alert(err.message);
 
     } finally {
       busy = false;
@@ -447,15 +421,14 @@
     ) return;
 
     holeNumber = n;
+    premiumHoleIndex = n - 1;
+
     dirty = false;
 
     render();
-    setStatus("");
+    paintGps(true);
 
-    card.scrollIntoView({
-      behavior: "smooth",
-      block: "start"
-    });
+    setStatus("");
   }
 
   function physicalHole(n) {
@@ -739,19 +712,9 @@
       "trg-bar"
     );
 
-    header.append(
-      el("h2", names[format] || format),
-
-      button("Close", () => {
-        if (busy || !protectDraft()) return;
-
-        dirty = false;
-        round = null;
-        card.hidden = true;
-        card.replaceChildren();
-      })
+        header.append(
+      el("h2", names[format] || format)
     );
-
     card.append(
       header,
       el("strong", round.course)
@@ -1124,14 +1087,6 @@
         )
       );
     }
-
-    const del = button(
-      "Delete game",
-      deleteGame,
-      "danger"
-    );
-
-    card.append(del);
   }
 
   // ==========================================================
@@ -1314,7 +1269,7 @@
   // DELETE GAME
   // ==========================================================
 
-  async function deleteGame() {
+    async function deleteGame() {
     if (
       busy ||
       !round ||
@@ -1335,18 +1290,12 @@
         throw new Error("Game was not deleted.");
       }
 
-      round = null;
-      dirty = false;
+      await exitGame(true);
 
-      card.hidden = true;
-      card.replaceChildren();
-
-      await refreshList();
-
-      setStatus("Game deleted.");
+      setToast(leftToast, "Game deleted.", true);
 
     } catch (err) {
-      setStatus(err.message);
+      alert(err.message);
 
     } finally {
       busy = false;
@@ -1355,16 +1304,792 @@
   }
 
   // ==========================================================
-  // START GAME FROM THE EXISTING PREVIEW
+  // EXISTING FULL-SCREEN GPS INTEGRATION
   // ==========================================================
+
+  const root = document.documentElement;
+
+  const grid = document.querySelector(
+    "#premiumWrap .premGrid"
+  );
+
+  const tableWrap = $("tableWrap");
+
+  if (!grid || !tableWrap) return;
+
+  const gameTable = el("div");
+
+  gameTable.id = "trGameTable";
+
+  tableWrap.append(gameTable);
+
+  card.id = "trGameHoleEditor";
+
+  grid.append(card);
+
+  // Move the game scoring styles into the existing overlay.
+
+  style.textContent = style.textContent.replaceAll(
+    "#trGameRoundsPanel ",
+    "#trGameHoleEditor "
+  );
+
+  style.textContent += `
+    #trGameRoundsPanel {
+      display:none !important;
+    }
+
+    #trGameTable {
+      display:none;
+    }
+
+    html.tr-game-round #trGameTable {
+      display:block;
+    }
+
+    html.tr-game-round #scoreTable,
+    html.tr-game-round #totalsGrid,
+    html.tr-game-round #playScorePlayerName,
+    html.tr-game-round #premiumWrap .premGrid > .premPanel {
+      display:none !important;
+    }
+
+    #trGameHoleEditor input,
+    #trGameHoleEditor select {
+      font-size:16px;
+    }
+
+    #trGameTable table {
+      width:100%;
+      border-collapse:collapse;
+    }
+
+    #trGameTable th,
+    #trGameTable td {
+      padding:8px 4px;
+      text-align:center;
+      border-bottom:1px solid #dce4e7;
+      overflow-wrap:anywhere;
+      font-size:12px;
+    }
+
+    #trGameTable th:first-child,
+    #trGameTable td:first-child {
+      text-align:left;
+    }
+
+    html.tr-game-round #playRoundScore {
+      font-size:17px !important;
+    }
+
+    html.tr-game-round #gpsMapTrackShotBtn,
+    html.tr-game-round #gpsMapBallOnGreenBtn,
+    html.tr-game-round #gpsMapAdminGreenBtn,
+    html.tr-game-round #gpsMapAdminTeeBtn {
+      opacity:.55;
+      pointer-events:none !important;
+    }
+  `;
+
+  let gpsLoad = null;
+  let closing = false;
+
+  const disabledControls = new Map();
+
+  const isOpen = () =>
+    !!round && root.classList.contains("tr-game-round");
+
+  // ==========================================================
+  // GAME SCORE ON THE EXISTING GPS MAP
+  // ==========================================================
+
+  function roundLabel() {
+    if (!round || !summary) return "—";
+
+    const p = round.players[0];
+
+    const player =
+      summary.players?.[p.player_number] || {};
+
+    const team =
+      summary.teams?.[p.team_number] || {};
+
+    switch (round.game_format) {
+      case "stableford":
+      case "wolf":
+        return (player.points ?? 0) + " pts";
+
+      case "net_stroke_play": {
+        const par = round.holes.reduce(
+          (total, h, i) =>
+            Number.isInteger(
+              h.player_game_data?.[p.player_number]?.net_strokes
+            )
+              ? total + (
+                  p.settings_json?.course_snapshot?.pars?.[i] ??
+                  round.course_snapshot.pars[i]
+                )
+              : total,
+          0
+        );
+
+        return player.net_strokes == null
+          ? "—"
+          : formatToParOnly(player.net_strokes - par);
+      }
+
+      case "match_play": {
+        const m = summary.match;
+
+        if (m?.complete) {
+          return m.winning_team == null
+            ? "AS"
+            : (
+                m.winning_team === p.team_number
+                  ? "Won "
+                  : "Lost "
+              ) + m.status;
+        }
+
+        return !m?.leading_team
+          ? "AS"
+          : m.lead + (
+              m.leading_team === p.team_number
+                ? " UP"
+                : " DOWN"
+            );
+      }
+
+      case "ambrose":
+        return team.net_strokes == null
+          ? (
+              team.gross_strokes == null
+                ? "—"
+                : team.gross_strokes + " gross"
+            )
+          : team.net_strokes + " net";
+
+      case "vegas":
+        return team.score == null
+          ? "—"
+          : team.score + " pts";
+
+      default:
+        return team.score == null
+          ? "—"
+          : String(team.score);
+    }
+  }
+
+  function updateMapScore() {
+    if (!isOpen()) return;
+
+    $("playHoleNumber").textContent =
+      physicalHole(holeNumber) +
+      " (" + holeNumber + "/" + round.holes_count + ")";
+
+    $("playHolePar").textContent = String(
+      round.course_snapshot.pars[holeNumber - 1] ?? "—"
+    );
+
+    $("playRoundScore").textContent = roundLabel();
+
+    $("playRoundScore").previousElementSibling.textContent =
+      round.game_format === "stableford"
+        ? "STABLEFORD"
+        : round.game_format === "net_stroke_play"
+          ? "NET SCORE"
+          : round.game_format === "match_play"
+            ? "MATCH PLAY"
+            : ["wolf", "vegas"].includes(round.game_format)
+              ? "POINTS"
+              : "TEAM SCORE";
+  }
+
+  // ==========================================================
+  // GAME-SPECIFIC FULL SCORECARD
+  // ==========================================================
+
+  function table() {
+    gameTable.replaceChildren();
+
+    const format = round.game_format;
+
+    const teamOnly =
+      ["scramble", "ambrose"].includes(format);
+
+    const teams =
+      round.settings_json?.teams || [];
+
+    const columns = [
+      ...(
+        !teamOnly
+          ? round.players.map(p => ({
+              name: p.player_name,
+              number: p.player_number,
+              player: true
+            }))
+          : []
+      ),
+
+      ...teams.map(t => ({
+        name: "Team " + t.team_number,
+        number: t.team_number
+      }))
+    ];
+
+    const t = el("table");
+    const head = el("thead");
+    const row = el("tr");
+
+    [
+      "Hole",
+      "Par",
+      "Idx",
+      ...columns.map(c => c.name)
+    ].forEach(v => row.append(el("th", v)));
+
+    head.append(row);
+    t.append(head);
+
+    const body = el("tbody");
+
+    for (const h of round.holes) {
+      const n = h.hole_number;
+      const r = el("tr");
+
+      [
+        physicalHole(n),
+        round.course_snapshot.pars[n - 1],
+        round.course_snapshot.stroke_indexes[n - 1]
+      ].forEach(
+        v => r.append(el("td", labelScore(v)))
+      );
+
+      for (const c of columns) {
+        const v = c.player
+          ? h.player_game_data?.[c.number]
+          : h.team_scores?.[c.number];
+
+        let value = "—";
+
+        if (h.hole_game_data?.complete) {
+          if (format === "match_play" && !c.player) {
+            const m = h.hole_game_data.result;
+
+            value = m?.halved
+              ? "½"
+              : m?.winning_team === c.number
+                ? "W"
+                : "L";
+
+          } else if (c.player && v?.picked_up) {
+            value = format === "stableford"
+              ? "PU / 0"
+              : "PU";
+
+          } else if (v) {
+            const gross = v.gross_strokes;
+            const net = v.net_strokes;
+
+            value = c.player
+              ? ["stableford", "wolf"].includes(format)
+                ? labelScore(gross) + " / " + labelScore(v.points)
+                : net != null
+                  ? labelScore(gross) + " / " + net
+                  : labelScore(gross)
+              : labelScore(v.score);
+          }
+        }
+
+        r.append(el("td", value));
+      }
+
+      body.append(r);
+    }
+
+    t.append(body);
+    gameTable.append(t);
+
+    const note =
+      format === "stableford" || format === "wolf"
+        ? "Player columns: strokes / points"
+        : round.use_handicap && !teamOnly
+          ? "Player columns: gross / net where available"
+          : "";
+
+    if (note) {
+      gameTable.append(el("p", note, "muted"));
+    }
+
+    const total = el("div");
+
+    for (const p of round.players) {
+      if (teamOnly) break;
+
+      const s =
+        summary.players?.[p.player_number] || {};
+
+      total.append(
+        el(
+          "p",
+          p.player_name + ": " +
+          (
+            ["stableford", "wolf"].includes(format)
+              ? (s.points ?? 0) + " pts"
+              : "Gross " + labelScore(s.gross_strokes) +
+                (
+                  round.use_handicap
+                    ? " · Net " + labelScore(s.net_strokes)
+                    : ""
+                )
+          )
+        )
+      );
+    }
+
+    for (const team of teams) {
+      const s =
+        summary.teams?.[team.team_number] || {};
+
+      total.append(
+        el(
+          "p",
+          "Team " + team.team_number + ": " +
+          (
+            format === "match_play"
+              ? (
+                  team.team_number === 1
+                    ? summary.match?.team1_holes_won ?? 0
+                    : summary.match?.team2_holes_won ?? 0
+                ) + " holes won"
+
+              : format === "ambrose"
+                ? "Gross " + labelScore(s.gross_strokes) +
+                  " · HCP " + labelScore(s.team_handicap) +
+                  " · Net " + labelScore(s.net_strokes)
+
+                : labelScore(s.score)
+          )
+        )
+      );
+    }
+
+    gameTable.append(total);
+  }
+
+  // ==========================================================
+  // REUSE EXISTING GPS FUNCTIONS
+  // ==========================================================
+
+  function paintGps(force = false) {
+    if (!isOpen()) return;
+
+    updateMapScore();
+
+    if (gpsEnabled) {
+      updateGpsDistances();
+      updateGpsMapPosition();
+    } else {
+      ensureGpsMap();
+    }
+
+    updateGpsGreenMarker();
+    focusGpsMapOnCurrentHole(force);
+  }
+
+  function mountRound() {
+    stopLiveScoreSync();
+
+    root.classList.add("tr-game-round");
+
+    currentRoundId = round.round_id;
+
+    currentRound = {
+      id: round.round_id,
+      course: round.course,
+      state: round.state,
+      layout: round.layout,
+      holes: round.holes_count,
+      players_count: round.players.length,
+      player_names: round.players.map(p => p.player_name),
+      game_course_snapshot: round.course_snapshot
+    };
+
+    premiumHoleIndex = holeNumber - 1;
+    premiumPlayerIndex = 0;
+    premiumShowingTable = false;
+
+    currentPremiumPars =
+      round.course_snapshot.pars;
+
+    currentPremiumDistances = null;
+
+    currentPremiumTeeName =
+      round.course_snapshot.tee_name || "";
+
+    providerGpsCourseId = null;
+    providerGpsGreens = [];
+    providerGpsLoadedForRoundId = null;
+
+    greenAdminCorrections = new Map();
+    teeAdminSavedPoints = [];
+
+    gpsTrackedShotsLayer?.clearLayers();
+
+    if (typeof greenAdminCancelEditing === "function") {
+      greenAdminCancelEditing();
+    }
+
+    if (typeof teeAdminEditing !== "undefined") {
+      teeAdminEditing = false;
+    }
+
+    if (typeof teeAdminClearPreview === "function") {
+      teeAdminClearPreview();
+    }
+
+    [
+      "gpsFrontDistance",
+      "gpsMiddleDistance",
+      "gpsBackDistance"
+    ].forEach(id => {
+      $(id).textContent = "—";
+    });
+
+    scorecardEmpty.style.display = "none";
+    scorecardWrap.style.display = "block";
+
+    grid.classList.remove("playScoreOpen");
+
+    setLeftPanelsVisibility(false);
+    setPremiumVisible(true);
+
+    enterRoundMode();
+
+    // Prevent unsupported legacy writes during game testing.
+
+    document.querySelectorAll(
+      "#gpsMapTrackShotBtn, " +
+      "#gpsMapBallOnGreenBtn, " +
+      "#trackShotBtn, " +
+      "#trackShotBallOnGreen, " +
+      "#gpsMapAdminGreenBtn, " +
+      "#gpsMapAdminTeeBtn, " +
+      "#teeEditToggle, " +
+      "#teeSaveBtn, " +
+      "#teeDeleteBtn"
+    ).forEach(b => {
+      disabledControls.set(b, {
+        disabled: b.disabled,
+        title: b.getAttribute("title")
+      });
+
+      b.disabled = true;
+      b.title = "Not available for test game rounds yet";
+    });
+
+    paintGps(true);
+
+    gpsLoad = Promise.resolve(
+      loadProviderGpsForCurrentRound()
+    )
+      .catch(err => {
+        console.warn("Game GPS load failed:", err);
+      })
+      .finally(() => {
+        gpsLoad = null;
+      });
+  }
+
+  // Refresh both the existing map score and game scorecard.
+
+  const renderEditor = render;
+
+  render = function () {
+    renderEditor();
+
+    if (!isOpen()) return;
+
+    updateMapScore();
+    table();
+  };
+
+  // ==========================================================
+  // EXIT BACK TO MY ROUNDS
+  // ==========================================================
+
+  async function exitGame(force = false) {
+    if (
+      (!force && busy) ||
+      closing ||
+      (!force && !protectDraft())
+    ) return;
+
+    closing = true;
+
+    try {
+      if (gpsLoad) {
+        await gpsLoad.catch(() => {});
+      }
+
+      dirty = false;
+      round = null;
+      summary = null;
+
+      premiumShowingTable = false;
+
+      grid.classList.remove("playScoreOpen");
+
+      card.hidden = true;
+      card.replaceChildren();
+
+      gameTable.replaceChildren();
+
+      tableWrap.classList.add("hidden");
+
+      $("playRoundScore")
+        .previousElementSibling
+        .textContent = "ROUND SCORE";
+
+      for (const [b, previous] of disabledControls) {
+        b.disabled = previous.disabled;
+
+        if (previous.title == null) {
+          b.removeAttribute("title");
+        } else {
+          b.setAttribute("title", previous.title);
+        }
+      }
+
+      disabledControls.clear();
+
+      root.classList.remove("tr-game-round");
+
+      await exitRoundMode();
+
+      scorecardWrap.style.display = "none";
+      scorecardEmpty.style.display = "block";
+
+      setLeftPanelsVisibility(true);
+
+      await refreshList();
+
+    } finally {
+      closing = false;
+    }
+  }
+
+  // ==========================================================
+  // EXISTING GPS ROUND MENU
+  // ==========================================================
+
+  function showScorecard() {
+    grid.classList.remove("playScoreOpen");
+
+    table();
+
+    premiumShowingTable = true;
+
+    setPremiumVisible(true);
+
+    tableWrap.scrollTop = 0;
+  }
+
+  function menu(action) {
+    if (!isOpen()) return false;
+
+    if (busy || closing) return true;
+
+    switch (action) {
+      case "score":
+        premiumShowingTable = false;
+        setPremiumVisible(true);
+
+        grid.classList.toggle("playScoreOpen");
+        break;
+
+      case "scorecard":
+        showScorecard();
+        break;
+
+      case "exit":
+        void exitGame();
+        break;
+
+      case "delete":
+        void deleteGame();
+        break;
+
+      case "save":
+        premiumShowingTable = false;
+        setPremiumVisible(true);
+
+        grid.classList.add("playScoreOpen");
+
+        setStatus(
+          "Save your hole scores here. " +
+          "Round finalisation is not enabled yet."
+        );
+
+        break;
+    }
+
+    return true;
+  }
+
+  // ==========================================================
+  // EXISTING ACTIVE AND RECENT ROUND LISTS
+  // ==========================================================
+
+  function renderLists() {
+    if (!enabled || !sameAccount()) return;
+
+    const active = activeRoundList;
+    const recent = roundsListEl;
+
+    document.querySelectorAll(".tr-game-list-item")
+      .forEach(n => n.remove());
+
+    const courseQ = String(
+      roundCourseFilter?.value || ""
+    ).trim().toLowerCase();
+
+    const dateQ = String(
+      roundDateFilter?.value || ""
+    ).trim();
+
+    for (const r of gameRows) {
+      const finished = Boolean(r.finished_at);
+
+      if (
+        finished &&
+        (
+          (
+            courseQ &&
+            !(r.course + " " + (r.layout || ""))
+              .toLowerCase().includes(courseQ)
+          ) ||
+          (
+            dateQ &&
+            dateOnlyFromRound(r) !== dateQ
+          )
+        )
+      ) continue;
+
+      const item = el(
+        "div",
+        null,
+        (
+          finished
+            ? "roundItem"
+            : "activeRoundCard"
+        ) + " tr-game-list-item"
+      );
+
+      item.append(
+        el("strong", r.course || "Golf round"),
+
+        el(
+          "p",
+          names[r.game_format] +
+            " · " + r.holes + " holes",
+          "muted"
+        ),
+
+        button(
+          finished
+            ? "View scorecard"
+            : "Open scorecard & GPS",
+
+          () => openRound(r.round_id)
+        )
+      );
+
+      (finished ? recent : active).append(item);
+    }
+
+    activeRoundSection.style.display =
+      active.children.length ? "block" : "none";
+
+    roundsEmptyEl.style.display =
+      recent.children.length ? "none" : "block";
+  }
+
+  // ==========================================================
+  // CREATE GAME USING THE EXISTING GAME API
+  // ==========================================================
+
+  async function create(payload, stillValid) {
+    await ready;
+
+    if (
+      !enabled ||
+      !sameAccount() ||
+      !stillValid()
+    ) return false;
+
+    if (
+      busy ||
+      closing ||
+      root.classList.contains("round-mode")
+    ) {
+      throw new Error(
+        "A round is already open or being created."
+      );
+    }
+
+    busy = true;
+
+    try {
+      const data = await request(
+        "",
+        "POST",
+        payload
+      );
+
+      if (
+        !data?.ok ||
+        !Number.isSafeInteger(data.round_id) ||
+        data.round_id <= 0
+      ) {
+        throw new Error("Unexpected creation response.");
+      }
+
+      await refreshList();
+
+      try {
+        await openRound(data.round_id, true);
+
+      } catch (err) {
+        throw new Error(
+          "Round created. Open it from Active Rounds: " +
+          err.message
+        );
+      }
+
+      return true;
+
+    } catch (err) {
+      await refreshList();
+      throw err;
+
+    } finally {
+      busy = false;
+    }
+  }
+
+  // Temporary compatibility with the existing preview button.
+  // This remains until gameSetupPreview.js has been updated.
 
   async function offerCreate({
     container,
     payload,
     stillValid
   }) {
+    await ready;
+
     if (
-      !await ready ||
       !enabled ||
       !sameAccount() ||
       !stillValid()
@@ -1374,71 +2099,83 @@
 
     if (note?.textContent.includes("Nothing has been saved")) {
       note.textContent =
-        "Nothing saved yet. Start game to create the test scorecard.";
+        "Nothing saved yet. Start game to create the test round.";
     }
 
     const start = button(
       "Start game",
+
       async () => {
         if (
-          busy ||
           start.disabled ||
-          !stillValid() ||
-          !protectDraft()
+          busy ||
+          !stillValid()
         ) return;
 
-        busy = true;
         start.disabled = true;
         start.textContent = "Creating game…";
 
         try {
-          const data = await request(
-            "",
-            "POST",
-            payload
+          const created = await create(
+            payload,
+            stillValid
           );
 
-          if (
-            !data?.ok ||
-            !Number.isSafeInteger(data.round_id) ||
-            data.round_id <= 0
-          ) {
-            throw new Error(
-              "Unexpected game creation response."
-            );
-          }
-
-          start.textContent = "Game created";
-
-          dirty = false;
-
-          await refreshList();
-
-          await openRound(data.round_id, true);
+          start.textContent = created
+            ? "Game created"
+            : "Setup changed";
 
         } catch (err) {
-          start.textContent = "Check game list";
+          start.textContent = "Check Active Rounds";
 
-          setStatus(
-            err.message +
-            " Refresh the game list before trying again."
+          container.append(
+            el("p", err.message, "muted")
           );
-
-          await refreshList();
-
-        } finally {
-          busy = false;
         }
       },
+
       ""
     );
 
     container.append(start);
   }
 
+  // ==========================================================
+  // PUBLIC GAME SCREEN INTEGRATION
+  // ==========================================================
+
   window.TeeRadarGameScorecard = {
     isEnabled: () => enabled && sameAccount(),
-    offerCreate
+
+    offerCreate,
+
+    isOpen,
+
+    create,
+
+    refreshList,
+
+    renderLists,
+
+    menu,
+
+    exitGame,
+
+    physicalHole,
+
+    jump(n) {
+      if (!isOpen()) return false;
+
+      changeHole(n);
+
+      closePlayHoleSelector();
+
+      return true;
+    },
+
+    refreshGps: paintGps
   };
+
+  const ready = refreshList(true);
 
 })();
