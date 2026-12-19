@@ -2239,9 +2239,13 @@ if (layoutPending) {
       !enabled ||
       definition()?.handicap !== "optional";
 
-    $("trGameFormatMessage").textContent =
+        $("trGameFormatMessage").textContent =
       enabled
-        ? "Test setup only. No round will be created."
+        ? (
+            window.TeeRadarGameScorecard?.isEnabled()
+              ? "Preview your setup before starting a game."
+              : "Test setup only. No round will be created."
+          )
         : "";
 
     // Stroke Play: restore the original
@@ -2892,7 +2896,21 @@ document
 
       }
 
-      displayResult(data);
+            displayResult(data);
+
+      if (data.setup_complete === true) {
+        window.TeeRadarGameScorecard?.offerCreate({
+          container: result,
+
+          payload: {
+            ...payload,
+            state: stateEl.value
+          },
+
+          stillValid: () =>
+            revision === at && active()
+        });
+      }
 
     } catch (err) {
 
