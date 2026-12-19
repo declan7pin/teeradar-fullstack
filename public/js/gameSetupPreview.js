@@ -2159,7 +2159,7 @@ if (layoutPending) {
         ? "TeeRadar handicap: " +
             handicapText(hc)
         : state?.error
-          ? "Could not load handicap. Retry using Preview game setup."
+         ? "Could not load handicap. Retry using the round creation button."
           : state?.loading
             ? "Loading TeeRadar handicap…"
             : "No TeeRadar handicap yet.";
@@ -2182,6 +2182,33 @@ if (layoutPending) {
 
     extras.hidden =
       !usesHandicap();
+  }
+
+    function canCreateGame() {
+    const game = window.TeeRadarGameScorecard;
+
+    return (
+      typeof game?.create === "function" &&
+      game.isEnabled?.() === true
+    );
+  }
+
+  function creationBlocker() {
+    if (
+      typeof pendingUpcomingRoundId !== "undefined" &&
+      pendingUpcomingRoundId
+    ) {
+      return "Upcoming shared rounds currently support Stroke Play only.";
+    }
+
+    if (
+      typeof notesEl !== "undefined" &&
+      String(notesEl?.value || "").trim()
+    ) {
+      return "Notes are not supported in test game rounds yet. Clear the notes or choose Stroke Play.";
+    }
+
+    return "";
   }
 
   // ============================================================
@@ -2211,8 +2238,9 @@ if (layoutPending) {
 
     if (enabled) {
 
-      check.textContent =
-        "Preview game setup";
+            check.textContent = canCreateGame()
+        ? originalCreateLabel
+        : "Preview game setup";
 
       check.disabled =
         checking;
@@ -2239,11 +2267,11 @@ if (layoutPending) {
       !enabled ||
       definition()?.handicap !== "optional";
 
-        $("trGameFormatMessage").textContent =
+            $("trGameFormatMessage").textContent =
       enabled
         ? (
-            window.TeeRadarGameScorecard?.isEnabled()
-              ? "Preview your setup before starting a game."
+            canCreateGame()
+              ? ""
               : "Test setup only. No round will be created."
           )
         : "";
@@ -2823,10 +2851,12 @@ document
 
     }
 
-    result.append(
+        result.append(
       el(
         "p",
-        "Nothing has been saved. Live game scoring is not enabled.",
+        canCreateGame()
+          ? "Nothing has been saved. Check the setup and try again."
+          : "Nothing has been saved. Live game scoring is not enabled.",
         "muted"
       )
     );
@@ -2836,37 +2866,46 @@ document
   // SUBMIT GAME SETUP PREVIEW
   // ============================================================
 
-  async function preview() {
+    async function preview() {
+    if (checking || !active()) return;
 
-    if (checking) return;
+    const live = canCreateGame();
+
+    if (live) {
+      const blocked = creationBlocker();
+
+      if (blocked) {
+        message(blocked);
+        return;
+      }
+    }
 
     let payload;
 
     try {
-
-      payload =
-        validatedPayload();
+      payload = validatedPayload();
 
     } catch (err) {
-
       message(err.message);
-
       return;
-
     }
 
     const at = revision;
+    const state = stateEl.value;
+    const token = getToken();
+
+    const unchanged = () =>
+      revision === at &&
+      active() &&
+      stateEl.value === state &&
+      getToken() === token;
 
     checking = true;
-
     check.disabled = true;
 
-    message(
-      "Checking game setup…"
-    );
+    message("Checking game setup…");
 
     try {
-
       const data = await api(
         "/api/game-scoring/preview",
         {
@@ -2875,54 +2914,72 @@ document
         }
       );
 
-      // Do not display stale results if
-      // setup changed during the request.
+      // Prevent creation if the setup changed
+      // while validation was running.
 
-      if (
-        revision !== at ||
-        !active()
-      ) {
-        return;
-      }
+      if (!unchanged()) return;
 
-      if (
-        !data?.ok ||
-        data.preview_only !== true
-      ) {
-
+      if (!data?.ok || data.preview_only !== true) {
         throw new Error(
           "Unexpected game preview response."
         );
-
       }
 
+      // Create only after successful validation
+      // and confirmation of test account access.
+
+      if (
+        live &&
+        canCreateGame() &&
+        data.setup_complete === true
+      ) {
+        const blocked = creationBlocker();
+
+        if (blocked) {
+          message(blocked);
+          return;
+        }
+
+        message("Creating round…");
+
+        const created =
+          await window.TeeRadarGameScorecard.create(
+            {
+              ...payload,
+              state
+            },
+            () =>
+              unchanged() &&
+              canCreateGame() &&
+              !creationBlocker()
+          );
+
+        if (created) {
+          result.replaceChildren();
+
+        } else if (unchanged()) {
+          const blockedNow = creationBlocker();
+
+          if (blockedNow) {
+            message(blockedNow);
+
+          } else {
             displayResult(data);
+          }
+        }
 
-      if (data.setup_complete === true) {
-        window.TeeRadarGameScorecard?.offerCreate({
-          container: result,
+      } else {
 
-          payload: {
-            ...payload,
-            state: stateEl.value
-          },
+        // Incomplete setups and unauthorised
+        // accounts remain preview-only.
 
-          stillValid: () =>
-            revision === at && active()
-        });
+        displayResult(data);
       }
 
     } catch (err) {
 
-      if (
-        revision === at &&
-        active()
-      ) {
-
-        message(
-          errorText(err)
-        );
-
+      if (unchanged()) {
+        message(errorText(err));
       }
 
     } finally {
@@ -3125,20 +3182,25 @@ for (const id of [
   // EXISTING CREATE ROUND BUTTON
   // ============================================================
 
-  check.addEventListener(
+    check.addEventListener(
     "click",
     event => {
 
-      // Standard Stroke Play continues
-      // using its existing click handler.
+      // Standard Stroke Play continues using
+      // its original round creation handler.
 
-      if (!active()) return;
+      if (!checking && !active()) return;
 
       event.preventDefault();
 
       event.stopImmediatePropagation();
 
-      void preview();
+      // Prevent duplicate creation while
+      // another game is being validated.
+
+      if (!checking) {
+        void preview();
+      }
 
     },
     true
