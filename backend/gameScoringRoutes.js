@@ -2,6 +2,7 @@
 
 import express from "express";
 import db from "./db.js";
+import { createGameRound } from "./gamePersistence.js";
 import { requireAuth } from "./auth.js";
 
 import {
@@ -1072,7 +1073,275 @@ rules_version: GAME_RULES_VERSION,
     });
   }
 }
-
 router.post("/preview", previewGameSetup);
+
+// ============================================================
+// GAME ROUNDS — OWNER-ONLY TEST API
+// ============================================================
+
+router.use("/rounds", (req, res, next) => {
+  const testUserId = process.env.GAME_ROUND_TEST_USER_ID;
+
+  if (
+    !validUserId(testUserId) ||
+    Number(req.user?.id) !== Number(testUserId)
+  ) {
+    return res.status(404).json({
+      ok: false,
+      error: "game_rounds_disabled"
+    });
+  }
+
+  next();
+});
+
+// Create using fresh server-side validation,
+// not client snapshots.
+
+router.post("/rounds", async (req, res) => {
+  try {
+    if (
+      !isValidGameFormat(req.body?.format) ||
+      req.body.format === "stroke_play"
+    ) {
+      return res.status(400).json({
+        ok: false,
+        error: "invalid_alternative_game_format"
+      });
+    }
+
+    const state = req.body?.state ?? null;
+
+    if (
+      state !== null &&
+      (typeof state !== "string" || state.length > 40)
+    ) {
+      return res.status(400).json({
+        ok: false,
+        error: "invalid_state"
+      });
+    }
+
+    let status = 200;
+    let preview;
+
+    await previewGameSetup(req, {
+      status(code) {
+        status = code;
+        return this;
+      },
+      json(data) {
+        preview = data;
+        return this;
+      }
+    });
+
+    if (status !== 200 || preview?.ok !== true) {
+      return res.status(status >= 400 ? status : 500).json(
+        preview || {
+          ok: false,
+          error: "game_preview_failed"
+        }
+      );
+    }
+
+    if (preview.setup_complete !== true) {
+      return res.status(400).json({
+        ok: false,
+        error: "game_setup_incomplete",
+        preview
+      });
+    }
+
+    const created = await createGameRound({
+      ownerId: Number(req.user.id),
+      preview,
+      state
+    });
+
+    return res.status(201).json(created);
+
+  } catch (err) {
+    console.error("CREATE GAME ROUND:", err);
+
+    return res.status(500).json({
+      ok: false,
+      error: "game_round_creation_failed"
+    });
+  }
+});
+
+// Only the owner's independently stored game rounds.
+
+router.get("/rounds", async (req, res) => {
+  try {
+    const { rows } = await db.query(
+      `SELECT
+         r.id AS round_id,
+         r.course, r.layout, r.state,
+         r.holes, r.nine_loop, r.players_count,
+         r.player_names, r.created_at, r.finished_at,
+         g.game_format, g.use_handicap,
+         g.course_snapshot
+       FROM rounds r
+       JOIN round_games g ON g.round_id = r.id
+       WHERE r.user_id = $1
+         AND r.linked_master_round_id IS NULL
+         AND g.game_format <> 'stroke_play'
+       ORDER BY r.created_at DESC NULLS LAST, r.id DESC
+       LIMIT 100`,
+      [Number(req.user.id)]
+    );
+
+    return res.json({
+      ok: true,
+      rounds: rows
+    });
+
+  } catch (err) {
+    console.error("LIST GAME ROUNDS:", err);
+
+    return res.status(500).json({
+      ok: false,
+      error: "game_round_list_failed"
+    });
+  }
+});
+
+// Reopen a game with its frozen course and player snapshots.
+
+router.get("/rounds/:roundId", async (req, res) => {
+  try {
+    if (!validUserId(req.params.roundId)) {
+      return res.status(400).json({
+        ok: false,
+        error: "invalid_round_id"
+      });
+    }
+
+    const { rows } = await db.query(
+      `SELECT
+         r.id AS round_id,
+         r.course, r.layout, r.state,
+         r.holes AS holes_count, r.nine_loop,
+         r.players_count, r.player_names,
+         r.created_at, r.finished_at,
+         g.game_format, g.rules_version, g.use_handicap,
+         g.settings_json, g.course_snapshot,
+         (
+           SELECT COALESCE(
+             jsonb_agg(to_jsonb(p) ORDER BY p.player_number),
+             '[]'::jsonb
+           )
+           FROM round_game_players p
+           WHERE p.round_id = r.id
+         ) AS players,
+         (
+           SELECT COALESCE(
+             jsonb_agg(to_jsonb(h) ORDER BY h.hole_number),
+             '[]'::jsonb
+           )
+           FROM round_game_holes h
+           WHERE h.round_id = r.id
+         ) AS holes
+       FROM rounds r
+       JOIN round_games g ON g.round_id = r.id
+       WHERE r.id = $1
+         AND r.user_id = $2
+         AND r.linked_master_round_id IS NULL
+         AND g.game_format <> 'stroke_play'`,
+      [
+        Number(req.params.roundId),
+        Number(req.user.id)
+      ]
+    );
+
+    if (!rows.length) {
+      return res.status(404).json({
+        ok: false,
+        error: "game_round_not_found"
+      });
+    }
+
+    return res.json({
+      ok: true,
+      round: rows[0]
+    });
+
+  } catch (err) {
+    console.error("OPEN GAME ROUND:", err);
+
+    return res.status(500).json({
+      ok: false,
+      error: "game_round_load_failed"
+    });
+  }
+});
+
+// Owner only.
+// Never delete an ordinary round through this API.
+
+router.delete("/rounds/:roundId", async (req, res) => {
+  try {
+    if (!validUserId(req.params.roundId)) {
+      return res.status(400).json({
+        ok: false,
+        error: "invalid_round_id"
+      });
+    }
+
+    const { rows } = await db.query(
+      `DELETE FROM rounds r
+       USING round_games g
+       WHERE r.id = $1
+         AND r.user_id = $2
+         AND r.linked_master_round_id IS NULL
+         AND g.round_id = r.id
+         AND g.game_format <> 'stroke_play'
+         AND NOT EXISTS (
+           SELECT 1 FROM round_holes h
+           WHERE h.round_id = r.id
+         )
+         AND NOT EXISTS (
+           SELECT 1 FROM round_participants p
+           WHERE p.round_id = r.id
+         )
+         AND NOT EXISTS (
+           SELECT 1 FROM round_shots s
+           WHERE s.round_id = r.id
+         )
+         AND NOT EXISTS (
+           SELECT 1 FROM round_shot_greens sg
+           WHERE sg.round_id = r.id
+         )
+       RETURNING r.id`,
+      [
+        Number(req.params.roundId),
+        Number(req.user.id)
+      ]
+    );
+
+    if (!rows.length) {
+      return res.status(404).json({
+        ok: false,
+        error: "game_round_not_found_or_protected"
+      });
+    }
+
+    return res.json({
+      ok: true,
+      deleted: 1,
+      round_id: rows[0].id
+    });
+
+  } catch (err) {
+    console.error("DELETE GAME ROUND:", err);
+
+    return res.status(500).json({
+      ok: false,
+      error: "game_round_delete_failed"
+    });
+  }
+});
 
 export default router;
