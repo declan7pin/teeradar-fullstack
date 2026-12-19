@@ -5502,9 +5502,15 @@ router.get("/my-games", requireAccountUser, async (req, res) => {
     if (roundIds.length) {
       const roundCheck = await db.query(
         `
-        SELECT id
+                SELECT id
         FROM rounds
         WHERE id = ANY($1::bigint[])
+          AND NOT EXISTS (
+            SELECT 1
+            FROM round_games game_guard
+            WHERE game_guard.round_id = rounds.id
+              AND game_guard.game_format <> 'stroke_play'
+          )
         `,
         [roundIds]
       );
@@ -5789,9 +5795,15 @@ router.post("/my-games/:reference/create-scorecard", requireAccountUser, async (
     if (booking.scorecard_round_id) {
       const existingRoundQ = await db.query(
         `
-        SELECT id, user_id, course, layout, state, holes
+                SELECT id, user_id, course, layout, state, holes
         FROM rounds
         WHERE id = $1
+          AND NOT EXISTS (
+            SELECT 1
+            FROM round_games game_guard
+            WHERE game_guard.round_id = rounds.id
+              AND game_guard.game_format <> 'stroke_play'
+          )
         LIMIT 1
         `,
         [Number(booking.scorecard_round_id)]
@@ -5892,8 +5904,14 @@ router.post("/my-games/:reference/create-scorecard", requireAccountUser, async (
               LOWER(TRIM(course)) = LOWER(TRIM($3))
               OR LOWER(TRIM(course)) = LOWER(TRIM($4))
             )
-            AND state IS NOT NULL
+                        AND state IS NOT NULL
             AND TRIM(state) <> ''
+            AND NOT EXISTS (
+              SELECT 1
+              FROM round_games game_guard
+              WHERE game_guard.round_id = rounds.id
+                AND game_guard.game_format <> 'stroke_play'
+            )
           ORDER BY created_at DESC, id DESC
           LIMIT 1
           `,
