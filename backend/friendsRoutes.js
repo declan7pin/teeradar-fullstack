@@ -414,8 +414,14 @@ player_holes AS (
     ON rh.round_id = r.id
 
   WHERE r.created_at >= NOW() - INTERVAL '10 hours'
-    AND r.finished_at IS NULL
-    AND r.linked_master_round_id IS NULL
+  AND r.finished_at IS NULL
+  AND r.linked_master_round_id IS NULL
+  AND NOT EXISTS (
+    SELECT 1
+    FROM round_games game_guard
+    WHERE game_guard.round_id = r.id
+      AND game_guard.game_format <> 'stroke_play'
+  )
 ),
 
 round_progress AS (
