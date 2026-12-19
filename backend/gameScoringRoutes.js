@@ -3,6 +3,10 @@
 import express from "express";
 import db from "./db.js";
 import { createGameRound } from "./gamePersistence.js";
+import {
+  createGameHoleHandler,
+  summariseGameRound
+} from "./gameLiveScoring.js";
 import { requireAuth } from "./auth.js";
 
 import {
@@ -1263,9 +1267,21 @@ router.get("/rounds/:roundId", async (req, res) => {
       });
     }
 
+        const round = rows[0];
+
+    const summary = summariseGameRound(
+      {
+        ...round,
+        holes: round.holes_count
+      },
+      round.players,
+      round.holes
+    );
+
     return res.json({
       ok: true,
-      round: rows[0]
+      round,
+      summary
     });
 
   } catch (err) {
@@ -1343,5 +1359,10 @@ router.delete("/rounds/:roundId", async (req, res) => {
     });
   }
 });
+
+router.put(
+  "/rounds/:roundId/holes/:holeNumber",
+  createGameHoleHandler(db)
+);
 
 export default router;
