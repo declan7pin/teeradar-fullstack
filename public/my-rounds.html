@@ -4289,6 +4289,18 @@ html.round-mode #gpsDistanceCard .gpsDistanceMiddle {
     }
 
     async function api(path, options = {}) {
+
+      if (
+        window.TeeRadarGameScorecard?.isOpen?.() &&
+        String(path).startsWith("/api/rounds/" + currentRoundId)
+      ) {
+        const legacyPath = String(path).split(/[/?]/);
+
+        if (legacyPath[3] === String(currentRoundId)) {
+          throw new Error("Use game scoring for this round.");
+        }
+      }
+
       const token = getToken();
       const headers = Object.assign({}, options.headers || {});
       headers["Content-Type"] = headers["Content-Type"] || "application/json";
@@ -4582,9 +4594,10 @@ async function registerTeeRadarWatchCommands() {
 
   try {
 
-    await Watch.addListener(
+        await Watch.addListener(
       "watchCommand",
       async (command) => {
+        if (window.TeeRadarGameScorecard?.isOpen?.()) return;
 
         console.log(
           "⌚ Apple Watch command received:",
@@ -5048,6 +5061,8 @@ let teeRadarWatchSendInProgress = false;
 let teeRadarRoundClosing = false;
     
 async function syncTeeRadarLiveActivity() {
+    if (window.TeeRadarGameScorecard?.isOpen?.()) return;
+  
   if (!teeRadarIsNativeApp()) return;
   if (teeRadarRoundClosing) return;
 
@@ -6042,6 +6057,7 @@ async function trackShotBallOnGreenWatch(roundId, hole) {
 }
 
 async function trackShotBallOnGreen() {
+    if (window.TeeRadarGameScorecard?.isOpen?.()) return;
   if (trackShotSaving) return;
 
   const rid = Number(currentRoundId);
@@ -6689,6 +6705,7 @@ function renderTrackedShotsOnMap() {
 }
 
 async function trackShotRefresh() {
+    if (window.TeeRadarGameScorecard?.isOpen?.()) return;
   const rid = Number(currentRoundId);
   const hole = premiumHoleIndex + 1;
 
@@ -7068,6 +7085,7 @@ async function calculateTrackedHoleStrokes(
   });
 }
 async function saveTrackedShot(watchClub = null) {
+    if (window.TeeRadarGameScorecard?.isOpen?.()) return;
   const button = document.getElementById(
     "trackShotBtn"
   );
@@ -7763,8 +7781,14 @@ async function teeAdminLoadSavedPoints() {
     );
   }
 }
-
 function teeAdminGetSavedPoint(hole, teeType) {
+
+  if (currentRound?.game_course_snapshot) {
+    hole = currentRound.game_course_snapshot.hole_data?.[
+      Number(hole) - 1
+    ]?.course_hole_number;
+  }
+
   const item = teeAdminSavedPoints.find(
     tee =>
       Number(tee.hole_number) === Number(hole) &&
@@ -8459,6 +8483,9 @@ function getCurrentGpsCourse() {
 
 
 function getCurrentHoleGreenPoints(){
+
+  if (currentRound?.game_course_snapshot) return null;
+
   if (!currentRound) {
     return null;
   }
@@ -8584,8 +8611,19 @@ function getCurrentHoleGreenPoints(){
    * Back 9:
    *   index 0 -> provider hole 10
    */
-  const localHoleNumber =
+    const localHoleNumber =
     premiumHoleIndex + 1;
+
+  if (currentRound.game_course_snapshot) {
+    const n =
+      currentRound.game_course_snapshot.hole_data?.[
+        premiumHoleIndex
+      ]?.course_hole_number;
+
+    return providerGpsGreens.find(
+      g => Number(g.hole) === Number(n)
+    ) || null;
+  }
 
   let providerHoleNumber =
     localHoleNumber;
@@ -11771,11 +11809,14 @@ function setLeftPanelsVisibility(show){
     // Exact GolfAPI ID for The Grange West Course.
 // Preserve existing lookup behaviour for all other courses.
 const directProviderId =
-  roundState.toUpperCase() === "SA" &&
-  /\bthe grange golf club\b/i.test(rawCourseName) &&
-  /\bwest course\b/i.test(rawCourseName)
-    ? "0121325752402791904"
-    : null;
+  currentRound?.game_course_snapshot?.provider_course_id ||
+  (
+    roundState.toUpperCase() === "SA" &&
+    /\bthe grange golf club\b/i.test(rawCourseName) &&
+    /\bwest course\b/i.test(rawCourseName)
+      ? "0121325752402791904"
+      : null
+  );
 
 
     // =====================================================
@@ -11790,11 +11831,21 @@ if (directProviderId) {
     directProviderId
   );
 
-  courses = [{
+    courses = [{
     id: directProviderId,
-    name: "The Grange Golf Club",
-    club: "The Grange Golf Club",
-    course: "West Course",
+
+    name:
+      currentRound?.game_course_snapshot?.club_name ||
+      "The Grange Golf Club",
+
+    club:
+      currentRound?.game_course_snapshot?.club_name ||
+      "The Grange Golf Club",
+
+    course:
+      currentRound?.game_course_snapshot?.course_name ||
+      "West Course",
+
     state: stateNameForGolfApi(roundState)
   }];
 
@@ -11862,8 +11913,9 @@ if (directProviderId) {
     // Explicit multi-nine layout
     // -----------------------------------------------------
 
-    if (
-      desiredProviderLayout
+        if (
+      desiredProviderLayout &&
+      !currentRound?.game_course_snapshot?.provider_course_id
     ) {
 
       match =
@@ -14926,10 +14978,12 @@ const toParLabel =
       }
     );
 
-    roundsListEl.appendChild(
+        roundsListEl.appendChild(
       item
     );
   }
+
+  window.TeeRadarGameScorecard?.renderLists?.();
 }
 
     // -----------------------------
@@ -15309,6 +15363,7 @@ function applyLiveScoreDataToTable(freshRound) {
 // So reviewing Hole 3 stays on Hole 3.
 // ---------------------------------------------------------
 async function syncCurrentRoundLive() {
+    if (window.TeeRadarGameScorecard?.isOpen?.()) return;
   if (
     !isLoggedIn() ||
     !currentRoundId ||
@@ -15521,6 +15576,7 @@ if (!premiumScoreEditBusy) {
 // ✅ Start / stop live shared score polling
 // ---------------------------------------------------------
 function startLiveScoreSync() {
+    if (window.TeeRadarGameScorecard?.isOpen?.()) return;
   // Prevent duplicate polling timers.
   if (liveScoreSyncTimer) {
     return;
@@ -15601,6 +15657,12 @@ function setHoleValueInTable(holeNum, field, playerNum, value){
 }
 
 function renderPremiumForHole(round, metaPars, metaDists, teeName){
+
+  if (window.TeeRadarGameScorecard?.isOpen?.()) {
+    window.TeeRadarGameScorecard.refreshGps?.();
+    return;
+  }
+
   const holesCount = Number(round?.holes) || 18;
   premiumHoleIndex = clamp(premiumHoleIndex, 0, holesCount - 1);
 
@@ -18518,9 +18580,12 @@ async function confirmShareRound(){
   /*
    * Then render normal Recent Rounds.
    */
-  renderRoundsList();
+    renderRoundsList();
 
   renderTeeRadarHandicap();
+
+  window.TeeRadarGameScorecard?.renderLists?.();
+  void window.TeeRadarGameScorecard?.refreshList?.();
 }
 
 // =========================================================
@@ -18549,6 +18614,10 @@ function enterRoundMode() {
 }
 
 async function exitRoundMode() {
+
+  if (window.TeeRadarGameScorecard?.isOpen?.()) {
+    return window.TeeRadarGameScorecard.exitGame?.();
+  }
 
   if (teeRadarRoundClosing) return;
 
@@ -20851,8 +20920,16 @@ function openPlayHoleSelector() {
     const button = document.createElement("button");
 
     button.type = "button";
-    button.className = "playHoleChoice";
-    button.textContent = String(hole);
+        button.className = "playHoleChoice";
+
+    button.textContent = String(
+      window.TeeRadarGameScorecard?.isOpen?.()
+        ? (
+            window.TeeRadarGameScorecard.physicalHole?.(hole) ??
+            hole
+          )
+        : hole
+    );
 
     if (hole === premiumHoleIndex + 1) {
       button.classList.add("active");
@@ -20873,8 +20950,10 @@ function closePlayHoleSelector() {
     "playHoleSelector"
   )?.classList.remove("open");
 }
-
 function jumpToPlayHole(hole) {
+
+  if (window.TeeRadarGameScorecard?.jump?.(hole)) return;
+
   if (!currentRound || premiumScoreEditBusy) return;
 
   const holesCount = Math.max(
@@ -21030,6 +21109,8 @@ async function saveAndFinishRound() {
 
 function playModeMenuAction(action) {
   togglePlayModeMenu(true);
+
+  if (window.TeeRadarGameScorecard?.menu?.(action)) return;
 
   const scorePanel = document.querySelector(
     "#premiumWrap .premGrid"
