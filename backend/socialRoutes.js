@@ -393,8 +393,14 @@ router.get("/friend-activity", async (req, res) => {
             (uf.addressee_user_id = $1 AND uf.requester_user_id = r.user_id)
           )
         LEFT JOIN round_holes rh ON rh.round_id = r.id
-        WHERE COALESCE(u.profile_visibility, 'friends') IN ('friends', 'public')
-        GROUP BY r.id, u.id
+WHERE COALESCE(u.profile_visibility, 'friends') IN ('friends', 'public')
+  AND NOT EXISTS (
+    SELECT 1
+    FROM round_games game_guard
+    WHERE game_guard.round_id = r.id
+      AND game_guard.game_format <> 'stroke_play'
+  )
+GROUP BY r.id, u.id
 
         UNION ALL
 
