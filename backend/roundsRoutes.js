@@ -14,6 +14,20 @@ import { Resend } from "resend";
 
 const router = express.Router();
 router.use(express.json());
+// ============================================================
+// PROTECT EXISTING STROKE PLAY SCORING AND STATISTICS
+// ============================================================
+
+function legacyRoundOnly(roundIdSql) {
+
+  return `NOT EXISTS (
+    SELECT 1
+    FROM round_games game_guard
+    WHERE game_guard.round_id = ${roundIdSql}
+      AND game_guard.game_format <> 'stroke_play'
+  )`;
+
+}
 // -------------------------------------------------
 // TeeRadar — Standardise club names
 // -------------------------------------------------
@@ -714,8 +728,9 @@ shared_upcoming_round_id,
 linked_master_round_id,
 linked_player_number
     FROM rounds
-    WHERE id = $1
-    LIMIT 1;
+WHERE id = $1
+  AND ${legacyRoundOnly("rounds.id")}
+LIMIT 1;
     `,
     [Number(roundId)]
   );
@@ -732,8 +747,9 @@ async function getRoundWithHoles(roundId) {
 linked_player_number,
 finished_at
     FROM rounds
-    WHERE id = $1
-    LIMIT 1;
+WHERE id = $1
+  AND ${legacyRoundOnly("rounds.id")}
+LIMIT 1;
     `,
     [Number(roundId)]
   );
@@ -784,11 +800,12 @@ async function canUserAccessRound(roundId, userId) {
       AND rp.user_id = $2
 
     WHERE r.id = $1
+  AND ${legacyRoundOnly("r.id")}
 
-      AND (
-        r.user_id = $2
-        OR rp.user_id = $2
-      )
+  AND (
+    r.user_id = $2
+    OR rp.user_id = $2
+  )
 
     LIMIT 1;
     `,
@@ -862,11 +879,12 @@ async function getRoundViewerAccess(
       AND rp.user_id = $2
 
     WHERE r.id = $1
+  AND ${legacyRoundOnly("r.id")}
 
-      AND (
-        r.user_id = $2
-        OR rp.user_id = $2
-      )
+  AND (
+    r.user_id = $2
+    OR rp.user_id = $2
+  )
 
     LIMIT 1;
     `,
@@ -1233,11 +1251,13 @@ async function recalculateTeeRadarHandicap(userId) {
         r.holes
 
     WHERE
-      r.linked_master_round_id
-        IS NULL
+  r.linked_master_round_id
+    IS NULL
 
-      AND (
-        r.user_id = $1
+  AND ${legacyRoundOnly("r.id")}
+
+  AND (
+    r.user_id = $1
 
         OR EXISTS (
           SELECT 1
@@ -1662,9 +1682,10 @@ router.get(
             (
               SELECT COUNT(DISTINCT r.id)::int
               FROM rounds r
-              WHERE
-                UPPER(COALESCE(r.state, '')) =
-                  UPPER(COALESCE(sc.state, ''))
+WHERE
+  ${legacyRoundOnly("r.id")}
+  AND UPPER(COALESCE(r.state, '')) =
+    UPPER(COALESCE(sc.state, ''))
 
                 AND r.holes = sc.holes
 
@@ -3094,7 +3115,8 @@ router.get("/stats/club-shots", requireAuth, async (req, res) => {
         AND g.user_id = s.user_id
         AND g.hole_number = s.hole_number
       WHERE s.user_id = $1
-      ORDER BY s.created_at, s.id
+  AND ${legacyRoundOnly("s.round_id")}
+ORDER BY s.created_at, s.id
     `, [userId]);
 
     function distanceMetres(lat1, lon1, lat2, lon2) {
@@ -3375,8 +3397,9 @@ router.patch("/shots/:shotId/classification", requireAuth, async (req, res) => {
         shot_type = $1,
         include_in_average = $2
       WHERE id = $3
-        AND user_id = $4
-      RETURNING
+  AND user_id = $4
+  AND ${legacyRoundOnly("round_shots.round_id")}
+RETURNING
         id,
         round_id,
         hole_number,
@@ -3850,13 +3873,15 @@ router.get("/", requireAuth, async (req, res) => {
           AND rp.user_id = $1
 
         WHERE
-          r.linked_master_round_id
-            IS NULL
+  r.linked_master_round_id
+    IS NULL
 
-          AND (
-            r.user_id = $1
-            OR rp.user_id = $1
-          )
+  AND ${legacyRoundOnly("r.id")}
+
+  AND (
+    r.user_id = $1
+    OR rp.user_id = $1
+  )
 
         ORDER BY
           r.created_at DESC
@@ -4279,10 +4304,11 @@ router.get("/friend/:friendUserId/profile", requireAuth, async (req, res) => {
           ON rh.round_id = r.id
 
         WHERE r.linked_master_round_id IS NULL
-          AND (
-            r.user_id = $1
-            OR rp.user_id = $1
-          )
+  AND ${legacyRoundOnly("r.id")}
+  AND (
+    r.user_id = $1
+    OR rp.user_id = $1
+  )
 
         GROUP BY
           r.id,
@@ -4535,8 +4561,9 @@ router.get("/friend/:friendUserId/round/:roundId", requireAuth, async (req, res)
        AND rp.user_id = $2
 
       WHERE r.id = $1
-        AND r.linked_master_round_id IS NULL
-        AND (
+  AND r.linked_master_round_id IS NULL
+  AND ${legacyRoundOnly("r.id")}
+  AND (
           r.user_id = $2
           OR rp.user_id = $2
         )
@@ -4809,8 +4836,9 @@ router.post("/from-upcoming/:upcomingId", requireAuth, async (req, res) => {
       SELECT id
       FROM rounds
       WHERE shared_upcoming_round_id = $1
-        AND linked_master_round_id IS NULL
-      ORDER BY created_at ASC, id ASC
+  AND linked_master_round_id IS NULL
+  AND ${legacyRoundOnly("rounds.id")}
+ORDER BY created_at ASC, id ASC
       LIMIT 1;
       `,
       [upcomingId]
@@ -6200,9 +6228,10 @@ router.delete("/:id/participation", requireAuth, async (req, res) => {
         user_id,
         player_user_ids
       FROM rounds
-      WHERE id = $1
-        AND linked_master_round_id IS NULL
-      LIMIT 1;
+WHERE id = $1
+  AND linked_master_round_id IS NULL
+  AND ${legacyRoundOnly("rounds.id")}
+LIMIT 1;
       `,
       [roundId]
     );
@@ -6396,9 +6425,10 @@ router.delete("/:id/participation", requireAuth, async (req, res) => {
         user_id,
         player_user_ids
       FROM rounds
-      WHERE id = $1
-        AND linked_master_round_id IS NULL
-      LIMIT 1;
+WHERE id = $1
+  AND linked_master_round_id IS NULL
+  AND ${legacyRoundOnly("rounds.id")}
+LIMIT 1;
       `,
       [roundId]
     );
