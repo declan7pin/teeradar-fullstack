@@ -740,3 +740,94 @@ export async function testGamePersistence({
   }
 
 }
+
+// Creates a game round and its configuration atomically.
+// Internal use only until the dedicated game routes are ready.
+export async function createGameRound({
+  ownerId,
+  preview,
+  state = null,
+}) {
+  validatePersistableSetup(ownerId, preview);
+
+  const { game, players, course_snapshot: course } = preview;
+
+  const courseName = String(
+    course.club_name || course.course_name || ""
+  ).trim();
+
+  if (!courseName) {
+    throw new Error("Missing game course name.");
+  }
+
+  const stateCode =
+    typeof state === "string"
+      ? state.trim().toUpperCase() || null
+      : null;
+
+  const client = await db.connect();
+
+  let transactionOpen = false;
+  let discardClient;
+
+  try {
+    await client.query("BEGIN");
+    transactionOpen = true;
+
+    const { rows: [round] } = await client.query(
+      `INSERT INTO rounds
+         (user_id, course, layout, state, holes, par_mode,
+          nine_loop, players_count, player_names,
+          player_user_ids, provider_course_id)
+       VALUES ($1, $2, $3, $4, $5, 'PUBLISHED',
+               $6, $7, $8::jsonb, $9::jsonb, $10)
+       RETURNING id`,
+      [
+        ownerId,
+        courseName,
+        course.course_name || null,
+        stateCode,
+        game.holes,
+        course.nine_loop,
+        players.length,
+        JSON.stringify(players.map(p => p.player_name)),
+        JSON.stringify(players.map(p => p.user_id)),
+        course.provider_course_id,
+      ]
+    );
+
+    await saveGameConfiguration({
+      client,
+      roundId: round.id,
+      ownerId,
+      preview,
+    });
+
+    await client.query("COMMIT");
+    transactionOpen = false;
+
+    return {
+      ok: true,
+      round_id: round.id,
+      game_format: game.format,
+      holes: game.holes,
+      players_count: players.length,
+      course_id: course.provider_course_id,
+      nine_loop: course.nine_loop,
+    };
+
+  } catch (error) {
+    if (transactionOpen) {
+      try {
+        await client.query("ROLLBACK");
+      } catch (rollbackError) {
+        discardClient = rollbackError;
+      }
+    }
+
+    throw error;
+
+  } finally {
+    client.release(discardClient);
+  }
+}
