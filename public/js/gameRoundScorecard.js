@@ -454,59 +454,47 @@
   // INDIVIDUAL OR TEAM SCORE INPUT
   // ==========================================================
 
-  function addScore(
-    parent,
-    number,
-    name,
-    saved,
-    pickupAllowed,
-    meta = ""
-  ) {
-    const box = el("div", null, "trg-box");
+    function addScore(parent, number, name, saved, pickupAllowed, meta = "") {
+    const box = el("div", null, "trg-entry");
+    const fields = el("div", null, "trg-fields");
 
-    box.append(el("h3", name));
+    function picker(title, value, min) {
+      const row = el("div", null, "premRow");
+      const label = el("label", title);
+      const wrap = el("div", null, "premBtns");
+      const select = el("select");
 
-    if (meta) {
-      box.append(el("p", meta, "muted"));
+      select.setAttribute("aria-label", title);
+
+      option(select, "", min === 0 ? "—" : "Select");
+
+      for (let i = min; i <= 99; i++) {
+        option(
+          select,
+          i,
+          i === 0 ? "0 (Chipped in)" : String(i)
+        );
+      }
+
+      select.value = value == null ? "" : String(value);
+
+      wrap.append(select);
+      row.append(label, wrap);
+      fields.append(row);
+
+      return select;
     }
 
-    const fields = el(
-      "div",
-      null,
-      "trg-fields"
-    );
-
-    const makeNumber = (text, value, min, max) => {
-      const label = el("label", text);
-      const input = el("input");
-
-      input.type = "number";
-      input.inputMode = "numeric";
-      input.min = String(min);
-      input.max = String(max);
-      input.step = "1";
-
-      input.value =
-        value == null ? "" : String(value);
-
-      label.append(input);
-      fields.append(label);
-
-      return input;
-    };
-
-    const strokes = makeNumber(
+    const strokes = picker(
       "Strokes",
       saved?.gross_strokes,
-      1,
-      99
+      1
     );
 
-    const putts = makeNumber(
+    const putts = picker(
       "Putts (optional)",
       saved?.putts,
-      0,
-      99
+      0
     );
 
     box.append(fields);
@@ -514,17 +502,11 @@
     let pickup = null;
 
     if (pickupAllowed) {
-      const label = el(
-        "label",
-        null,
-        "trg-pickup"
-      );
+      const label = el("label", null, "trg-pickup");
 
       pickup = el("input");
       pickup.type = "checkbox";
-
-      pickup.checked =
-        saved?.picked_up === true;
+      pickup.checked = saved?.picked_up === true;
 
       label.append(
         pickup,
@@ -547,31 +529,16 @@
       toggle();
     }
 
-    if (saved?.points != null) {
-      box.append(
-        el(
-          "p",
-          "Saved points: " + saved.points,
-          "muted"
-        )
-      );
+    const result =
+      saved?.points != null
+        ? "Saved: " + saved.points + " pts"
+        : saved?.net_strokes != null
+          ? "Saved net: " + saved.net_strokes
+          : "";
 
-    } else if (saved?.net_strokes != null) {
+    if (result) {
       box.append(
-        el(
-          "p",
-          "Saved net score: " + saved.net_strokes,
-          "muted"
-        )
-      );
-
-    } else if (saved?.score != null) {
-      box.append(
-        el(
-          "p",
-          "Saved score: " + saved.score,
-          "muted"
-        )
+        el("p", result, "trg-saved")
       );
     }
 
@@ -579,6 +546,9 @@
 
     entries.push({
       number,
+      name,
+      meta,
+      box,
       strokes,
       putts,
       pickup
@@ -586,101 +556,7 @@
   }
 
   // ==========================================================
-  // LIVE GAME TOTALS
-  // ==========================================================
-
-  function renderSummary() {
-    const grid = el(
-      "div",
-      null,
-      "trg-summary"
-    );
-
-    const format = round.game_format;
-
-    const teamOnly =
-      ["scramble", "ambrose"].includes(format);
-
-    if (format === "match_play") {
-      const match = summary.match;
-
-      const text = match?.leading_team
-        ? "Team " + match.leading_team +
-          " · " + match.status
-        : match?.status || "All Square";
-
-      card.append(el("div", text, "trg-box"));
-
-      return;
-    }
-
-    if (Object.keys(summary.teams || {}).length) {
-      for (const team of round.settings_json?.teams || []) {
-        const n = team.team_number;
-
-        const row = summary.teams[n] || {};
-
-        const box = el(
-          "div",
-          null,
-          "trg-box"
-        );
-
-        box.append(el("strong", "Team " + n));
-
-        const value = format === "ambrose"
-          ? "Gross " + labelScore(row.gross_strokes) +
-            " · HCP " + labelScore(row.team_handicap) +
-            " · Net " + labelScore(row.net_strokes)
-          : (
-              format === "vegas"
-                ? "Penalty points "
-                : "Total "
-            ) + labelScore(row.score);
-
-        box.append(el("p", value));
-        grid.append(box);
-      }
-    }
-
-    if (!teamOnly) {
-      for (const p of round.players) {
-        const row =
-          summary.players?.[p.player_number] || {};
-
-        const box = el(
-          "div",
-          null,
-          "trg-box"
-        );
-
-        box.append(
-          el("strong", p.player_name)
-        );
-
-        const value =
-          format === "stableford" ||
-          format === "wolf"
-
-            ? labelScore(row.points) + " points"
-
-            : format === "net_stroke_play"
-
-              ? "Net " + labelScore(row.net_strokes) +
-                " · Gross " + labelScore(row.gross_strokes)
-
-              : "Gross " + labelScore(row.gross_strokes);
-
-        box.append(el("p", value));
-        grid.append(box);
-      }
-    }
-
-    card.append(grid);
-  }
-
-  // ==========================================================
-  // RENDER GAME SCORECARD
+  // COMPACT PLAYER-BY-PLAYER GAME EDITOR
   // ==========================================================
 
   function render() {
@@ -703,199 +579,97 @@
       h => h.hole_number === holeNumber
     );
 
-    const details =
-      saved?.hole_game_data?.result;
-
-    const header = el(
-      "div",
-      null,
-      "trg-bar"
-    );
-
-        header.append(
-      el("h2", names[format] || format)
-    );
-    card.append(
-      header,
-      el("strong", round.course)
-    );
-
-    card.append(
-      el(
-        "p",
-        summary.holes_played + " of " +
-          round.holes_count + " holes scored",
-        "muted"
-      )
-    );
-
-    renderSummary();
-
-    // HOLE NAVIGATION
-
-    const nav = el(
-      "div",
-      null,
-      "trg-holes"
-    );
-
-    for (const h of round.holes) {
-      const btn = button(
-        String(physicalHole(h.hole_number)),
-        () => changeHole(h.hole_number),
-        ""
-      );
-
-      btn.className = "";
-
-      btn.dataset.saved = String(
-        h.hole_game_data?.complete === true
-      );
-
-      btn.setAttribute(
-        "aria-current",
-        String(h.hole_number === holeNumber)
-      );
-
-      nav.append(btn);
-    }
-
-    card.append(nav);
-
-    const par =
-      round.course_snapshot.pars[holeNumber - 1];
-
-    const index =
-      round.course_snapshot.stroke_indexes[holeNumber - 1];
-
-    card.append(
-      el("h2", "Hole " + physicalHole(holeNumber))
-    );
-
-    card.append(
-      el(
-        "p",
-        "Par " + par + " · Index " + index,
-        "muted"
-      )
-    );
-
-    // SAVED HOLE RESULT
-
-    if (saved?.hole_game_data?.complete) {
-      const resultBox = el(
-        "div",
-        null,
-        "trg-box"
-      );
-
-      resultBox.append(
-        el("strong", "Saved hole result")
-      );
-
-      if (format === "match_play") {
-        resultBox.append(
-          el(
-            "p",
-            details?.halved
-              ? "Halved"
-              : "Team " + details?.winning_team +
-                (
-                  details?.conceded
-                    ? " · Conceded"
-                    : " won"
-                )
-          )
-        );
-
-      } else if (format === "wolf") {
-        resultBox.append(
-          el(
-            "p",
-            details?.tied
-              ? "Tied"
-              : details?.winning_side === "wolf"
-                ? "Wolf side won"
-                : "Opponents won"
-          )
-        );
-
-      } else {
-        for (
-          const [n, t] of
-          Object.entries(saved.team_scores || {})
-        ) {
-          const value = format === "vegas"
-            ? labelScore(t.vegas_number) +
-              " · " + labelScore(t.score) +
-              " penalty points"
-
-            : labelScore(t.score);
-
-          const counting =
-            t.counting_player_numbers?.length
-              ? " · " +
-                t.counting_player_numbers
-                  .map(playerName).join(", ")
-
-              : "";
-
-          resultBox.append(
-            el(
-              "p",
-              "Team " + n + ": " +
-                value + counting
-            )
-          );
-        }
-
-        if (!Object.keys(saved.team_scores || {}).length) {
-          resultBox.append(
-            el("p", "Scores saved for this hole.")
-          );
-        }
-      }
-
-      card.append(resultBox);
-    }
-
-    const edit = el("div");
+    const details = saved?.hole_game_data?.result;
+    const teams = round.settings_json?.teams || [];
 
     const teamOnly =
       ["scramble", "ambrose"].includes(format);
 
-    const teams =
-      round.settings_json?.teams || [];
+    const locked =
+      Boolean(round.finished_at) ||
+      (
+        summary.complete &&
+        !saved?.hole_game_data?.complete
+      );
 
-    let scoreArea = edit;
+    const heading = el(
+      "div",
+      null,
+      "trg-editor-heading"
+    );
+
+    const title = el("h2");
+    const meta = el("p", "", "muted");
+
+    heading.append(title, meta);
+    card.append(heading);
+
+    const edit = el("div", null, "premPanel");
+    const extras = el("div", null, "trg-extras");
+    const scoreArea = el("div");
+
+    edit.append(scoreArea, extras);
+
+    function choice(
+      labelText,
+      options,
+      value,
+      parent = extras
+    ) {
+      const label = el("label", labelText);
+      const select = el("select");
+
+      for (const [v, labelText] of options) {
+        option(select, v, labelText);
+      }
+
+      select.value = String(value ?? "");
+
+      label.append(select);
+      parent.append(label);
+
+      return select;
+    }
 
     // MATCH PLAY CONCESSIONS
 
     if (format === "match_play") {
-      const label = el("label", "Hole result");
+      const choices = el(
+        "div",
+        null,
+        "trg-extras"
+      );
 
-      concession = el("select");
+      edit.replaceChildren(
+        choices,
+        scoreArea,
+        extras
+      );
 
-      option(concession, "", "Enter scores");
-      option(concession, 1, "Concede to Team 1");
-      option(concession, 2, "Concede to Team 2");
+      concession = choice(
+        "Hole result",
+        [
+          ["", "Enter scores"],
+          [1, "Concede to Team 1"],
+          [2, "Concede to Team 2"]
+        ],
+        details?.conceded
+          ? details.winning_team
+          : "",
+        choices
+      );
+    }
 
-      concession.value = details?.conceded
-        ? String(details.winning_team)
-        : "";
-
-      label.append(concession);
-      edit.append(label);
-
-      scoreArea = el("div");
-
-      edit.append(scoreArea);
-
-      scoreArea.hidden = Boolean(concession.value);
-
-      concession.addEventListener("change", () => {
-        scoreArea.hidden = Boolean(concession.value);
-      });
+    function holeMeta(snapshot) {
+      return (
+        "Hole " + physicalHole(holeNumber) +
+        " · Par " +
+          labelScore(snapshot.pars?.[holeNumber - 1]) +
+        " · SI " +
+          labelScore(
+            snapshot.stroke_indexes?.[holeNumber - 1]
+          )
+      );
     }
 
     // TEAM OR INDIVIDUAL SCORES
@@ -910,7 +684,19 @@
           "Team " + n,
           saved?.team_scores?.[n],
           false,
-          team.player_numbers.map(playerName).join(" · ")
+          [
+            holeMeta(round.course_snapshot),
+
+            team.player_numbers
+              .map(playerName)
+              .join(" · "),
+
+            team.team_handicap != null &&
+              format === "ambrose"
+                ? "HCP " + team.team_handicap
+                : ""
+
+          ].filter(Boolean).join(" · ")
         );
       }
 
@@ -918,24 +704,33 @@
       for (const p of round.players) {
         const n = p.player_number;
 
-        const meta = [
-          p.team_number == null
-            ? ""
-            : "Team " + p.team_number,
-
-          p.playing_handicap == null
-            ? ""
-            : "Playing HCP " + p.playing_handicap
-
-        ].filter(Boolean).join(" · ");
+        const hcp =
+          format === "match_play"
+            ? p.settings_json?.match_play_handicap
+            : p.playing_handicap;
 
         addScore(
           scoreArea,
           n,
-          p.player_name,
+          "P" + n + " • " + p.player_name,
           saved?.player_game_data?.[n],
           !["net_stroke_play", "vegas"].includes(format),
-          meta
+
+          [
+            holeMeta(
+              p.settings_json?.course_snapshot ||
+              round.course_snapshot
+            ),
+
+            p.team_number != null
+              ? "Team " + p.team_number
+              : "",
+
+            round.use_handicap && hcp != null
+              ? "HCP " + hcp
+              : ""
+
+          ].filter(Boolean).join(" · ")
         );
       }
     }
@@ -946,28 +741,20 @@
       for (const team of teams) {
         const n = team.team_number;
 
-        const label = el(
-          "label",
-          "Team " + n + " selected drive"
-        );
+        drives[n] = choice(
+          "Team " + n + " selected drive",
 
-        const select = el("select");
+          [
+            ["", "Select player"],
 
-        option(select, "", "Select player");
+            ...team.player_numbers.map(
+              p => [p, playerName(p)]
+            )
+          ],
 
-        for (const p of team.player_numbers) {
-          option(select, p, playerName(p));
-        }
-
-        select.value = String(
           saved?.team_scores?.[n]
-            ?.selected_drive_player_number ?? ""
+            ?.selected_drive_player_number
         );
-
-        label.append(select);
-        edit.append(label);
-
-        drives[n] = select;
       }
     }
 
@@ -976,49 +763,205 @@
     if (format === "wolf") {
       const wolf = (holeNumber - 1) % 4 + 1;
 
-      const label = el(
-        "label",
-        playerName(wolf) + " is the Wolf"
+      partner = choice(
+        playerName(wolf) + " is the Wolf",
+
+        [
+          ["", "Select partner"],
+          ["lone", "Lone Wolf"],
+
+          ...round.players
+            .filter(p => p.player_number !== wolf)
+            .map(p => [
+              p.player_number,
+              p.player_name
+            ])
+        ],
+
+        details?.lone_wolf
+          ? "lone"
+          : details?.partner_player_number
       );
-
-      partner = el("select");
-
-      option(partner, "", "Select partner");
-      option(partner, "lone", "Lone Wolf");
-
-      for (const p of round.players) {
-        if (p.player_number !== wolf) {
-          option(
-            partner,
-            p.player_number,
-            p.player_name
-          );
-        }
-      }
-
-      partner.value = details?.lone_wolf
-        ? "lone"
-        : String(details?.partner_player_number ?? "");
-
-      label.append(partner);
-      edit.append(label);
     }
 
-    const locked =
-      Boolean(round.finished_at) ||
+    const nav = el("div", null, "premNav");
+    const note = el("p", "", "premMiniNote");
 
-      (
-        summary.complete &&
-        !saved?.hole_game_data?.complete
+    const inline = el(
+      "p",
+      "",
+      "muted trg-status"
+    );
+
+    inline.id = "trGameHoleStatus";
+    inline.setAttribute("role", "status");
+
+    let active = 0;
+
+    function validEntry(e) {
+      if (e.pickup?.checked) return true;
+
+      const strokes = Number(e.strokes.value);
+
+      const putts =
+        e.putts.value === ""
+          ? null
+          : Number(e.putts.value);
+
+      return (
+        !!e.strokes.value &&
+        Number.isInteger(strokes) &&
+        strokes >= 1 &&
+        strokes <= 99 &&
+        (
+          putts === null ||
+          (
+            Number.isInteger(putts) &&
+            putts >= 0 &&
+            putts <= strokes
+          )
+        )
       );
+    }
+
+    const prev = button(
+      "← Prev hole",
+      () => {
+        if (busy) return;
+
+        if (active > 0 && !concession?.value) {
+          show(active - 1);
+        } else {
+          changeHole(holeNumber - 1);
+        }
+      }
+    );
+
+    const next = button(
+      "Next player →",
+      async () => {
+        if (busy) return;
+
+        if (concession?.value) {
+          if (locked) {
+            changeHole(holeNumber + 1);
+          } else {
+            await saveHole();
+          }
+
+          return;
+        }
+
+        if (!locked && !validEntry(entries[active])) {
+          setStatus(
+            "Select strokes and valid putts, or mark picked up."
+          );
+
+          return;
+        }
+
+        if (active < entries.length - 1) {
+          show(active + 1);
+
+        } else if (locked) {
+          changeHole(holeNumber + 1);
+
+        } else {
+          const invalid = entries.findIndex(
+            e => !validEntry(e)
+          );
+
+          if (invalid >= 0) {
+            show(invalid);
+
+            setStatus(
+              "Complete this score before saving."
+            );
+
+            return;
+          }
+
+          await saveHole();
+        }
+      },
+      ""
+    );
+
+    function show(i) {
+      active = i;
+
+      const conceded = Boolean(concession?.value);
+
+      const last =
+        conceded ||
+        active === entries.length - 1;
+
+      const entry = entries[active];
+
+      scoreArea.hidden = conceded;
+
+      entries.forEach((e, j) => {
+        e.box.hidden = j !== active;
+      });
+
+      extras.hidden = conceded || !last;
+
+      title.textContent = conceded
+        ? "Match Play"
+        : entry?.name || names[format];
+
+      meta.textContent = conceded
+        ? holeMeta(round.course_snapshot)
+        : entry?.meta || "";
+
+      prev.textContent =
+        active > 0 && !conceded
+          ? "← Prev " + (teamOnly ? "team" : "player")
+          : "← Prev hole";
+
+      prev.disabled =
+        (active === 0 || conceded) &&
+        holeNumber <= 1;
+
+      next.textContent =
+        !last
+          ? "Next " + (teamOnly ? "team" : "player") + " →"
+          : locked
+            ? "Next hole →"
+            : holeNumber === round.holes_count ||
+                summary.complete
+              ? "Save hole"
+              : "Save & next →";
+
+      next.disabled =
+        locked &&
+        last &&
+        holeNumber >= round.holes_count;
+
+      note.textContent =
+        (names[format] || format) +
+        (
+          locked
+            ? " · Read only"
+            : !last
+              ? " · " + (active + 1) + " of " + entries.length
+              : " · Save all scores for this hole"
+        );
+
+      setStatus("");
+    }
+
+    if (concession) {
+      concession.addEventListener(
+        "change",
+        () => show(0)
+      );
+    }
 
     if (locked) {
-      for (
-        const control of
-        edit.querySelectorAll("input, select")
-      ) {
-        control.disabled = true;
-      }
+      edit.querySelectorAll("input, select").forEach(c => {
+        c.disabled = true;
+      });
 
     } else {
       edit.addEventListener("input", () => {
@@ -1030,59 +973,35 @@
       });
     }
 
+    nav.append(prev, next);
+
+    if (
+      saved?.hole_game_data?.complete &&
+      format === "match_play"
+    ) {
+      edit.append(
+        el(
+          "p",
+          details?.halved
+            ? "Saved: Halved"
+            : "Saved: Team " + details?.winning_team +
+              " won" +
+              (details?.conceded ? " (conceded)" : ""),
+          "trg-saved"
+        )
+      );
+    }
+
+    edit.append(nav, note, inline);
     card.append(edit);
 
-    // SCORECARD CONTROLS
-
-    const buttons = el(
-      "div",
-      null,
-      "trg-btns"
-    );
-
-    const previous = button(
-      "Previous",
-      () => changeHole(holeNumber - 1)
-    );
-
-    previous.disabled = holeNumber <= 1;
-
-    const save = button(
-      "Save hole",
-      saveHole,
-      ""
-    );
-
-    save.disabled = locked;
-
-    const next = button(
-      "Next",
-      () => changeHole(holeNumber + 1)
-    );
-
-    next.disabled =
-      holeNumber >= round.holes_count;
-
-    buttons.append(previous, save, next);
-
-    card.append(buttons);
-
-    const inline = el(
-      "p",
-      "",
-      "muted trg-status"
-    );
-
-    inline.id = "trGameHoleStatus";
-    inline.setAttribute("role", "status");
-
-    card.append(inline);
+    show(0);
 
     if (summary.complete) {
       card.append(
         el(
           "p",
-          "Scoring complete. Round finalisation is not enabled in this test.",
+          "Scoring complete — round finalisation is not enabled in this test.",
           "muted"
         )
       );
@@ -1246,11 +1165,20 @@
           : h
       );
 
-      summary = data.summary;
+            summary = data.summary;
 
       dirty = false;
 
+      if (
+        !summary.complete &&
+        n < round.holes_count
+      ) {
+        holeNumber = n + 1;
+        premiumHoleIndex = holeNumber - 1;
+      }
+
       render();
+      paintGps(true);
 
       setStatus(
         "Hole " + physicalHole(n) + " saved."
@@ -1391,6 +1319,144 @@
     }
   `;
 
+    style.textContent += `
+    #trGameHoleEditor[hidden],
+    #trGameHoleEditor [hidden] {
+      display:none !important;
+    }
+
+    html.tr-game-round #premiumWrap .premGrid.playScoreOpen #playScoreCloseBtn {
+      position:absolute !important;
+      top:16px !important;
+      right:16px !important;
+      margin:0 !important;
+      z-index:4 !important;
+    }
+
+    html.tr-game-round #trGameHoleEditor {
+      margin:0;
+      padding:0;
+    }
+
+    #trGameHoleEditor .trg-editor-heading {
+      padding-right:42px;
+      margin-bottom:12px;
+    }
+
+    #trGameHoleEditor .trg-editor-heading h2 {
+      margin:0;
+      font-size:20px;
+      overflow-wrap:anywhere;
+    }
+
+    #trGameHoleEditor .trg-editor-heading p {
+      font-size:13px;
+      line-height:1.4;
+      margin:5px 0 0;
+    }
+
+    #trGameHoleEditor .trg-fields {
+      display:block;
+    }
+
+    #trGameHoleEditor .premRow label {
+      display:block;
+      margin-bottom:8px;
+    }
+
+    #trGameHoleEditor .premBtns select,
+    #trGameHoleEditor .trg-extras select {
+      width:100%;
+    }
+
+    #trGameHoleEditor .trg-extras label {
+      display:block;
+      margin:12px 0;
+    }
+
+    #trGameHoleEditor .trg-saved {
+      color:#087d70;
+      font-weight:800;
+      font-size:13px;
+    }
+
+    #trGameHoleEditor .trg-status:empty {
+      display:none;
+    }
+
+    html.tr-game-round.round-mode #tableWrap:not(.hidden) {
+      touch-action:pan-x pan-y !important;
+    }
+
+    #trGameTable {
+      min-width:0;
+      flex-shrink:0;
+    }
+
+    #trGameTable .trg-table-scroll {
+      width:100%;
+      overflow-x:auto;
+      -webkit-overflow-scrolling:touch;
+      touch-action:pan-x pan-y;
+    }
+
+    #trGameTable table {
+      width:100%;
+      table-layout:fixed;
+      border-collapse:separate;
+      border-spacing:0;
+    }
+
+    #trGameTable th,
+    #trGameTable td {
+      position:static;
+      white-space:normal;
+      overflow-wrap:anywhere;
+      text-align:center;
+      padding:7px 3px;
+      font-size:12px;
+    }
+
+    #trGameTable thead tr:first-child th:first-child,
+    #trGameTable tbody td:first-child,
+    #trGameTable tfoot td:first-child {
+      position:sticky;
+      left:0;
+      z-index:2;
+      background:#f5f8f9;
+      font-weight:800;
+      text-align:center;
+    }
+
+    #trGameTable .trg-score {
+      display:flex;
+      align-items:center;
+      justify-content:center;
+      width:100%;
+      min-height:43px;
+      padding:4px 2px;
+      box-sizing:border-box;
+      font-size:17px;
+    }
+
+    #trGameTable .trg-points {
+      color:#087d70;
+    }
+
+    #trGameTable tfoot td {
+      font-weight:900;
+      border-top:2px solid #147d59;
+      background:#e7f0ed;
+      padding:14px 2px;
+    }
+
+    #trGameTable .trg-card-info {
+      font-size:13px;
+      color:var(--muted,#637083);
+      margin:10px 0;
+    }
+  `;
+
   let gpsLoad = null;
   let closing = false;
 
@@ -1510,7 +1576,7 @@
   // GAME-SPECIFIC FULL SCORECARD
   // ==========================================================
 
-  function table() {
+      function table() {
     gameTable.replaceChildren();
 
     const format = round.game_format;
@@ -1518,164 +1584,364 @@
     const teamOnly =
       ["scramble", "ambrose"].includes(format);
 
+    const points =
+      ["stableford", "wolf"].includes(format);
+
     const teams =
       round.settings_json?.teams || [];
 
-    const columns = [
-      ...(
-        !teamOnly
-          ? round.players.map(p => ({
-              name: p.player_name,
-              number: p.player_number,
-              player: true
-            }))
-          : []
-      ),
+    const groups = [];
 
-      ...teams.map(t => ({
-        name: "Team " + t.team_number,
-        number: t.team_number
-      }))
-    ];
+    // INDIVIDUAL PLAYER COLUMNS
+
+    if (!teamOnly) {
+      for (const p of round.players) {
+        groups.push({
+          title:
+            "P" + p.player_number +
+            " • " + p.player_name,
+
+          n: p.player_number,
+          player: true,
+
+          snapshot:
+            p.settings_json?.course_snapshot ||
+            round.course_snapshot,
+
+          cols: [
+            ["Strokes", "gross_strokes"],
+            ["Putts", "putts"],
+
+            ...(
+              points
+                ? [["Pts", "points"]]
+                : round.use_handicap
+                  ? [["Net", "net_strokes"]]
+                  : []
+            )
+          ]
+        });
+      }
+    }
+
+    // TEAM COLUMNS
+
+    for (const team of teams) {
+      groups.push({
+        title: "Team " + team.team_number,
+        n: team.team_number,
+
+        snapshot: round.course_snapshot,
+
+        cols:
+          teamOnly
+            ? [
+                ["Strokes", "gross_strokes"],
+                ["Putts", "putts"]
+              ]
+
+            : format === "match_play"
+              ? [["Result", "match"]]
+
+            : format === "vegas"
+              ? [
+                  ["Number", "vegas_number"],
+                  ["Penalty", "score"]
+                ]
+
+            : [
+                [
+                  round.use_handicap ? "Net" : "Score",
+                  "score"
+                ]
+              ]
+      });
+    }
+
+    gameTable.append(
+      el(
+        "p",
+        (names[format] || format) + " · " +
+          summary.holes_played + "/" +
+          round.holes_count + " holes scored",
+        "trg-card-info"
+      )
+    );
+
+    const wrap = el(
+      "div",
+      null,
+      "trg-table-scroll"
+    );
 
     const t = el("table");
+
+    const count = groups.reduce(
+      (sum, g) => sum + g.cols.length,
+      0
+    );
+
+    t.style.minWidth =
+      (104 + 60 * count) + "px";
+
+    // RESPONSIVE COLUMN WIDTHS
+
+    const widths = el("colgroup");
+
+    for (
+      const width of
+      [52, 52, ...Array(count).fill(60)]
+    ) {
+      const col = el("col");
+
+      col.style.width = width + "px";
+
+      widths.append(col);
+    }
+
+    t.append(widths);
+
+    // GROUPED PLAYER AND TEAM HEADINGS
+
     const head = el("thead");
-    const row = el("tr");
+    const top = el("tr");
+    const sub = el("tr");
 
-    [
-      "Hole",
-      "Par",
-      "Idx",
-      ...columns.map(c => c.name)
-    ].forEach(v => row.append(el("th", v)));
+    for (const label of ["Hole", "Par"]) {
+      const th = el("th", label);
 
-    head.append(row);
+      th.rowSpan = 2;
+
+      top.append(th);
+    }
+
+    for (const g of groups) {
+      const th = el("th", g.title);
+
+      th.colSpan = g.cols.length;
+
+      top.append(th);
+
+      for (const [label] of g.cols) {
+        sub.append(el("th", label));
+      }
+    }
+
+    head.append(top, sub);
     t.append(head);
 
     const body = el("tbody");
 
+    function entry(h, g) {
+      if (!h.hole_game_data?.complete) {
+        return null;
+      }
+
+      return g.player
+        ? h.player_game_data?.[g.n]
+        : h.team_scores?.[g.n];
+    }
+
+    // HOLE-BY-HOLE SCORES
+
     for (const h of round.holes) {
       const n = h.hole_number;
-      const r = el("tr");
+      const row = el("tr");
 
-      [
-        physicalHole(n),
-        round.course_snapshot.pars[n - 1],
-        round.course_snapshot.stroke_indexes[n - 1]
-      ].forEach(
-        v => r.append(el("td", labelScore(v)))
+      row.append(
+        el("td", String(physicalHole(n))),
+
+        el(
+          "td",
+          labelScore(
+            round.course_snapshot.pars[n - 1]
+          )
+        )
       );
 
-      for (const c of columns) {
-        const v = c.player
-          ? h.player_game_data?.[c.number]
-          : h.team_scores?.[c.number];
+      for (const g of groups) {
+        const v = entry(h, g);
 
-        let value = "—";
+        for (const [, key] of g.cols) {
+          let value = v?.[key];
+          let colour = "";
 
-        if (h.hole_game_data?.complete) {
-          if (format === "match_play" && !c.player) {
+          if (
+            key === "match" &&
+            h.hole_game_data?.complete
+          ) {
             const m = h.hole_game_data.result;
 
             value = m?.halved
               ? "½"
-              : m?.winning_team === c.number
+              : m?.winning_team === g.n
                 ? "W"
                 : "L";
-
-          } else if (c.player && v?.picked_up) {
-            value = format === "stableford"
-              ? "PU / 0"
-              : "PU";
-
-          } else if (v) {
-            const gross = v.gross_strokes;
-            const net = v.net_strokes;
-
-            value = c.player
-              ? ["stableford", "wolf"].includes(format)
-                ? labelScore(gross) + " / " + labelScore(v.points)
-                : net != null
-                  ? labelScore(gross) + " / " + net
-                  : labelScore(gross)
-              : labelScore(v.score);
           }
-        }
 
-        r.append(el("td", value));
-      }
+          if (
+            key === "score" &&
+            v?.all_picked_up
+          ) {
+            value = "PU";
+          }
 
-      body.append(r);
-    }
+          if (key === "gross_strokes") {
+            if (v?.picked_up) {
+              value = "PU";
 
-    t.append(body);
-    gameTable.append(t);
+            } else if (value != null) {
+              colour = scoreDiffClass(
+                value,
+                g.snapshot.pars[n - 1]
+              );
+            }
+          }
 
-    const note =
-      format === "stableford" || format === "wolf"
-        ? "Player columns: strokes / points"
-        : round.use_handicap && !teamOnly
-          ? "Player columns: gross / net where available"
-          : "";
+          const cell = el("td");
 
-    if (note) {
-      gameTable.append(el("p", note, "muted"));
-    }
+          cell.append(
+            el(
+              "span",
+              labelScore(value),
 
-    const total = el("div");
-
-    for (const p of round.players) {
-      if (teamOnly) break;
-
-      const s =
-        summary.players?.[p.player_number] || {};
-
-      total.append(
-        el(
-          "p",
-          p.player_name + ": " +
-          (
-            ["stableford", "wolf"].includes(format)
-              ? (s.points ?? 0) + " pts"
-              : "Gross " + labelScore(s.gross_strokes) +
+              "mini trg-score " +
+                colour +
                 (
-                  round.use_handicap
-                    ? " · Net " + labelScore(s.net_strokes)
+                  key === "points"
+                    ? " trg-points"
                     : ""
                 )
-          )
-        )
-      );
+            )
+          );
+
+          row.append(cell);
+        }
+      }
+
+      body.append(row);
     }
 
-    for (const team of teams) {
-      const s =
-        summary.teams?.[team.team_number] || {};
+    // ROUND TOTALS
 
-      total.append(
+    const foot = el("tfoot");
+    const total = el("tr");
+
+    total.append(
+      el("td", "Total"),
+
+      el(
+        "td",
+        labelScore(
+          round.course_snapshot.pars.reduce(
+            (a, b) => a + b,
+            0
+          )
+        )
+      )
+    );
+
+    for (const g of groups) {
+      const s = (
+        g.player
+          ? summary.players?.[g.n]
+          : summary.teams?.[g.n]
+      ) || {};
+
+      for (const [, key] of g.cols) {
+        let value = s[key];
+
+        if (
+          key === "gross_strokes" &&
+          !g.player &&
+          format === "scramble"
+        ) {
+          value = s.score;
+        }
+
+        if (key === "match") {
+          value = g.n === 1
+            ? summary.match?.team1_holes_won
+            : summary.match?.team2_holes_won;
+        }
+
+        if (key === "putts") {
+          const recorded = round.holes
+            .map(h => entry(h, g))
+            .filter(v => v && !v.picked_up);
+
+          value =
+            recorded.length &&
+            recorded.every(v => v.putts != null)
+
+              ? recorded.reduce(
+                  (sum, v) => sum + Number(v.putts),
+                  0
+                )
+
+              : null;
+        }
+
+        total.append(
+          el("td", labelScore(value))
+        );
+      }
+    }
+
+    foot.append(total);
+
+    t.append(body, foot);
+    wrap.append(t);
+
+    gameTable.append(wrap);
+
+    // AMBROSE HANDICAPS AND NET TOTALS
+
+    if (format === "ambrose") {
+      for (const team of teams) {
+        const s =
+          summary.teams?.[team.team_number] || {};
+
+        gameTable.append(
+          el(
+            "p",
+            "Team " + team.team_number +
+
+              " · HCP " +
+              labelScore(
+                s.team_handicap ??
+                team.team_handicap
+              ) +
+
+              " · Net " +
+              labelScore(s.net_strokes),
+
+            "trg-card-info"
+          )
+        );
+      }
+    }
+
+    // MATCH PLAY STATUS
+
+    if (
+      format === "match_play" &&
+      summary.match?.status
+    ) {
+      const team =
+        summary.match.winning_team ??
+        summary.match.leading_team;
+
+      gameTable.append(
         el(
           "p",
-          "Team " + team.team_number + ": " +
-          (
-            format === "match_play"
-              ? (
-                  team.team_number === 1
-                    ? summary.match?.team1_holes_won ?? 0
-                    : summary.match?.team2_holes_won ?? 0
-                ) + " holes won"
+          (team ? "Team " + team + " · " : "") +
+            summary.match.status,
 
-              : format === "ambrose"
-                ? "Gross " + labelScore(s.gross_strokes) +
-                  " · HCP " + labelScore(s.team_handicap) +
-                  " · Net " + labelScore(s.net_strokes)
-
-                : labelScore(s.score)
-          )
+          "trg-card-info"
         )
       );
     }
-
-    gameTable.append(total);
   }
 
   // ==========================================================
