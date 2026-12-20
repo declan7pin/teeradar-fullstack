@@ -2,6 +2,9 @@
 
 import express from "express";
 import db from "./db.js";
+import {
+  getFinishedIndividualGames
+} from "./gameStats.js";
 import { createGameRound } from "./gamePersistence.js";
 import {
   createGameHoleHandler,
@@ -1366,6 +1369,295 @@ router.get("/rounds", async (req, res) => {
     return res.status(500).json({
       ok: false,
       error: "game_round_list_failed"
+    });
+  }
+});
+
+// ============================================================
+// GAME STATISTICS — READ ONLY
+// ============================================================
+
+router.get("/rounds/stats", async (req, res) => {
+  try {
+    const userId = Number(req.user.id);
+
+    const individualRounds =
+      await getFinishedIndividualGames(db, userId);
+
+    // Completed traditional Stroke Play rounds.
+    // Retain the existing completion rules.
+
+    const { rows: legacyRounds } = await db.query(
+      `
+      SELECT
+        r.id,
+        r.created_at,
+        r.holes AS holes_count,
+        'stroke_play' AS game_format
+
+      FROM rounds r
+
+      WHERE r.linked_master_round_id IS NULL
+
+        AND NOT EXISTS (
+          SELECT 1
+          FROM round_games g
+          WHERE g.round_id = r.id
+            AND g.game_format <> 'stroke_play'
+        )
+
+        AND (
+          r.user_id = $1
+
+          OR EXISTS (
+            SELECT 1
+            FROM round_participants rp
+            WHERE rp.round_id = r.id
+              AND rp.user_id = $1
+          )
+        )
+
+        AND (
+          r.finished_at IS NOT NULL
+
+          OR (
+            SELECT COUNT(*)
+            FROM round_holes rh
+
+            WHERE rh.round_id = r.id
+
+              AND NOT EXISTS (
+                SELECT 1
+
+                FROM generate_series(
+                  1,
+                  GREATEST(
+                    1,
+                    COALESCE(r.players_count, 1)
+                  )
+                ) AS slot(player_number)
+
+                WHERE NOT (
+                  (
+                    slot.player_number = 1
+
+                    AND rh.strokes IS NOT NULL
+                  )
+
+                  OR (
+                    rh.strokes_by_player IS NOT NULL
+
+                    AND rh.strokes_by_player
+                      ? slot.player_number::text
+                  )
+                )
+              )
+          ) >= r.holes
+        )
+
+      ORDER BY r.created_at DESC, r.id DESC
+      `,
+      [userId]
+    );
+
+    // Completed independent game rounds.
+
+    const { rows: gameRounds } = await db.query(
+      `
+      SELECT
+        r.id,
+        r.course,
+        r.state,
+        r.holes AS holes_count,
+        r.created_at,
+        r.finished_at,
+        g.game_format,
+        g.use_handicap,
+        g.settings_json,
+        g.course_snapshot,
+
+        (
+          SELECT COALESCE(
+            jsonb_agg(
+              to_jsonb(p)
+              ORDER BY p.player_number
+            ),
+            '[]'::jsonb
+          )
+          FROM round_game_players p
+          WHERE p.round_id = r.id
+        ) AS players,
+
+        (
+          SELECT COALESCE(
+            jsonb_agg(
+              to_jsonb(h)
+              ORDER BY h.hole_number
+            ),
+            '[]'::jsonb
+          )
+          FROM round_game_holes h
+          WHERE h.round_id = r.id
+        ) AS saved_holes
+
+      FROM rounds r
+
+      JOIN round_games g
+        ON g.round_id = r.id
+
+      WHERE r.user_id = $1
+
+        AND r.linked_master_round_id IS NULL
+        AND r.finished_at IS NOT NULL
+        AND g.game_format <> 'stroke_play'
+
+      ORDER BY r.created_at DESC, r.id DESC
+      `,
+      [userId]
+    );
+
+    const teamRounds = [];
+
+    const completedGames = legacyRounds.map(r => ({
+      ...r,
+      category: "individual"
+    }));
+
+    const completedIndividualIds = new Set();
+
+    for (const game of gameRounds) {
+
+      const summary = summariseGameRound(
+        {
+          ...game,
+          holes: game.holes_count
+        },
+        game.players,
+        game.saved_holes
+      );
+
+      if (summary.complete !== true) continue;
+
+      const myPlayer = game.players.find(
+        p => Number(p.user_id) === userId
+      );
+
+      if (!myPlayer) continue;
+
+      const individualMatch =
+        game.game_format === "match_play" &&
+        game.players.length === 2 &&
+        game.players.some(
+          p => Number(p.team_number) === 1
+        ) &&
+        game.players.some(
+          p => Number(p.team_number) === 2
+        );
+
+      const individual =
+        game.game_format === "stableford" ||
+        game.game_format === "net_stroke_play" ||
+        individualMatch;
+
+      completedGames.push({
+        id: game.id,
+        game_format: game.game_format,
+        created_at: game.created_at,
+        holes_count: game.holes_count,
+        category: individual
+          ? "individual"
+          : "team"
+      });
+
+      if (individual) {
+        completedIndividualIds.add(
+          String(game.id)
+        );
+
+        continue;
+      }
+
+      teamRounds.push({
+        id: game.id,
+        course: game.course,
+        state: game.state,
+        created_at: game.created_at,
+        finished_at: game.finished_at,
+        game_format: game.game_format,
+        holes_count: game.holes_count,
+        players_count: game.players.length,
+        use_handicap: game.use_handicap,
+
+        my_player_number:
+          myPlayer.player_number,
+
+        my_team_number:
+          myPlayer.team_number,
+
+        players: game.players.map(p => ({
+          player_number: p.player_number,
+          player_name: p.player_name,
+          team_number: p.team_number
+        })),
+
+        summary
+      });
+    }
+
+    completedGames.sort(
+      (a, b) =>
+        new Date(b.created_at).getTime() -
+        new Date(a.created_at).getTime()
+    );
+
+    const formatCounts = Object.fromEntries(
+      [
+        "stroke_play",
+        "net_stroke_play",
+        "stableford",
+        "match_play",
+        "scramble",
+        "ambrose",
+        "best_ball",
+        "shamble",
+        "wolf",
+        "vegas"
+      ].map(format => [format, 0])
+    );
+
+    for (const game of completedGames) {
+      if (
+        Object.hasOwn(
+          formatCounts,
+          game.game_format
+        )
+      ) {
+        formatCounts[game.game_format]++;
+      }
+    }
+
+    return res.json({
+      ok: true,
+
+      individual_rounds: individualRounds.filter(
+        r => completedIndividualIds.has(
+          String(r.id)
+        )
+      ),
+
+      team_rounds: teamRounds,
+
+      completed_games: completedGames,
+
+      format_counts: formatCounts
+    });
+
+  } catch (err) {
+    console.error("GAME STATS:", err);
+
+    return res.status(500).json({
+      ok: false,
+      error: "game_stats_failed"
     });
   }
 });
