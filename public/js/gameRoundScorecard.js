@@ -986,15 +986,15 @@
 
     show(0);
 
-    if (summary.complete) {
-      card.append(
-        el(
-          "p",
-          "Scoring complete — round finalisation is not enabled in this test.",
-          "muted"
-        )
-      );
-    }
+    if (summary.complete && !round.finished_at) {
+  card.append(
+    button(
+      "Finish round",
+      finishGame,
+      ""
+    )
+  );
+}
   }
 
   // ==========================================================
@@ -1209,6 +1209,115 @@
       unlock();
     }
   }
+
+  async function finishGame() {
+  if (
+    busy ||
+    closing ||
+    !round ||
+    !sameAccount()
+  ) return;
+
+  if (round.finished_at) {
+    showScorecard();
+    return;
+  }
+
+  if (dirty) {
+    alert(
+      "Save the current hole before finishing the round."
+    );
+    return;
+  }
+
+  if (!summary?.complete) {
+    alert(
+      "This game is not complete yet. " +
+      "Save each required hole, or exit to resume later."
+    );
+    return;
+  }
+
+  // Protect unsaved Wolf and Ambrose selections.
+
+  if (
+    ["wolf", "ambrose"].includes(round.game_format)
+  ) {
+    for (const h of round.holes) {
+      const key = actionKey(h.hole_number);
+
+      let draft = actionDrafts.get(key);
+
+      if (!draft) {
+        try {
+          draft = JSON.parse(
+            localStorage.getItem(key) || "null"
+          );
+        } catch {}
+      }
+
+      if (
+        draft?.revision === String(h.updated_at ?? "")
+      ) {
+        alert(
+          "Save hole " +
+          physicalHole(h.hole_number) +
+          " before finishing. It has unsaved game selections."
+        );
+
+        return;
+      }
+    }
+  }
+
+  if (
+    !confirm(
+      "Finish this game? Saved scores will become read only."
+    )
+  ) return;
+
+  busy = true;
+
+  const unlock = lockCard();
+
+  try {
+    const data = await request(
+      "/" + round.round_id + "/finish",
+      "POST"
+    );
+
+    if (
+      !data?.ok ||
+      !data.round?.finished_at ||
+      !data.summary
+    ) {
+      throw new Error(
+        "Unexpected finish response."
+      );
+    }
+
+    round.finished_at = data.round.finished_at;
+
+    summary = data.summary;
+
+    dirty = false;
+
+    await exitGame(true);
+
+    setToast(
+      leftToast,
+      "Round saved.",
+      true
+    );
+
+  } catch (err) {
+    alert(err.message);
+
+  } finally {
+    busy = false;
+    unlock();
+  }
+}
 
   // ==========================================================
   // DELETE GAME
@@ -2896,17 +3005,8 @@
         break;
 
       case "save":
-        premiumShowingTable = false;
-        setPremiumVisible(true);
-
-        grid.classList.add("playScoreOpen");
-
-        setStatus(
-          "Save your hole scores here. " +
-          "Round finalisation is not enabled yet."
-        );
-
-        break;
+  void finishGame();
+  break;
     }
 
     return true;
