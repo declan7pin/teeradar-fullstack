@@ -188,11 +188,36 @@ export function calculateGameHole({
 
       requireGame(score, "Invalid team score.");
 
-      teamData[n] = {
+            teamData[n] = {
         ...entry,
         score: score.teamGrossStrokes,
         score_to_par: score.teamScoreToPar
       };
+
+      if (format === "ambrose") {
+        const submitted = input.team_scores.find(
+          t => t.team_number === n
+        );
+
+        if (Object.hasOwn(submitted, "selected_shots")) {
+          const shots = submitted.selected_shots;
+
+          const members = players
+            .filter(p => p.team_number === n)
+            .map(p => p.player_number);
+
+          requireGame(
+            Array.isArray(shots) &&
+              shots.length <= entry.gross_strokes &&
+              shots.every(
+                p => p === null || members.includes(p)
+              ),
+            "Selected shots must belong to this team and cannot exceed its strokes."
+          );
+
+          teamData[n].selected_shots = shots.slice();
+        }
+      }
     }
 
   // ==========================================================
@@ -584,11 +609,53 @@ export function summariseGameRound(
             })
           : null;
 
+            const contributions = {};
+
+      for (
+        const p of players.filter(
+          p => p.team_number === n
+        )
+      ) {
+        contributions[p.player_number] = 0;
+      }
+
+      let selected = 0;
+
+      for (const entry of entries) {
+        if (
+          !Array.isArray(entry?.selected_shots)
+        ) continue;
+
+        for (
+          const playerNumber of entry.selected_shots
+        ) {
+          if (
+            playerNumber !== null &&
+            Object.hasOwn(
+              contributions,
+              playerNumber
+            )
+          ) {
+            contributions[playerNumber]++;
+            selected++;
+          }
+        }
+      }
+
       summary.teams[n] = {
         gross_strokes: gross,
         team_handicap: team.team_handicap,
         net_strokes: net?.teamNetStrokes ?? null,
-        counting_holes: valid.length
+        counting_holes: valid.length,
+
+        selected_shots_recorded: selected,
+
+        unrecorded_strokes:
+          gross === null
+            ? 0
+            : gross - selected,
+
+        shot_contributions: contributions
       };
     }
   }
@@ -714,11 +781,53 @@ export function createGameHoleHandler(db) {
         [roundId]
       );
 
+            let input = req.body;
+
+      // Preserve existing Ambrose shot selections
+      // when older clients edit a hole score.
+
+      if (
+        game.game_format === "ambrose" &&
+        Array.isArray(input?.team_scores)
+      ) {
+        const { rows: [previous] } =
+          await client.query(
+            `SELECT team_scores
+             FROM round_game_holes
+             WHERE round_id = $1
+               AND hole_number = $2`,
+            [roundId, holeNumber]
+          );
+
+        input = {
+          ...input,
+
+          team_scores: input.team_scores.map(t => {
+            if (
+              !t ||
+              typeof t !== "object" ||
+              Object.hasOwn(t, "selected_shots")
+            ) return t;
+
+            const savedShots =
+              previous?.team_scores?.[t.team_number]
+                ?.selected_shots;
+
+            return Array.isArray(savedShots)
+              ? {
+                  ...t,
+                  selected_shots: savedShots
+                }
+              : t;
+          })
+        };
+      }
+
       const calculated = calculateGameHole({
         game,
         players,
         holeNumber,
-        input: req.body
+        input
       });
 
       const { rows: [saved] } = await client.query(
