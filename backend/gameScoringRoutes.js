@@ -1175,31 +1175,189 @@ router.post("/rounds", async (req, res) => {
   }
 });
 
+// ============================================================
+// SAVED GAME ROUND CARD RESULT
+// ============================================================
+
+function gameRoundCardScore(game, summary, viewer) {
+  if (!viewer || !summary.complete) return "Open";
+
+  const player =
+    summary.players?.[viewer.player_number] || {};
+
+  const team =
+    summary.teams?.[viewer.team_number] || {};
+
+  const label = (value, unit) =>
+    Number.isFinite(value)
+      ? String(value) + " " + unit
+      : "Open";
+
+  switch (game.game_format) {
+    case "stableford":
+    case "wolf":
+      return label(player.points, "pts");
+
+    case "net_stroke_play":
+      return label(player.net_strokes, "net");
+
+    case "match_play": {
+      const match = summary.match;
+
+      if (!match?.complete) return "Open";
+
+      if (match.winning_team == null) {
+        return "Halved";
+      }
+
+      return (
+        Number(match.winning_team) ===
+        Number(viewer.team_number)
+          ? "Won "
+          : "Lost "
+      ) + match.status;
+    }
+
+    case "ambrose":
+      return Number.isFinite(team.net_strokes)
+        ? label(team.net_strokes, "net")
+        : label(team.gross_strokes, "gross");
+
+    case "scramble":
+      return label(team.score, "gross");
+
+    case "best_ball":
+    case "shamble":
+      return label(
+        team.score,
+        game.use_handicap ? "net" : "gross"
+      );
+
+    case "vegas":
+      return label(team.score, "pts");
+
+    default:
+      return "Open";
+  }
+}
+
 // Only the owner's independently stored game rounds.
 
 router.get("/rounds", async (req, res) => {
   try {
+    const ownerId = Number(req.user.id);
+
     const { rows } = await db.query(
       `SELECT
          r.id AS round_id,
-         r.course, r.layout, r.state,
-         r.holes, r.nine_loop, r.players_count,
-         r.player_names, r.created_at, r.finished_at,
-         g.game_format, g.use_handicap,
-         g.course_snapshot
+         r.course,
+         r.layout,
+         r.state,
+         r.holes,
+         r.nine_loop,
+         r.players_count,
+         r.player_names,
+         r.created_at,
+         r.finished_at,
+         g.game_format,
+         g.use_handicap,
+         g.course_snapshot,
+         g.settings_json,
+
+         CASE WHEN r.finished_at IS NOT NULL THEN (
+           SELECT COALESCE(
+             jsonb_agg(
+               jsonb_build_object(
+                 'player_number', p.player_number,
+                 'user_id', p.user_id,
+                 'team_number', p.team_number
+               ) ORDER BY p.player_number
+             ),
+             '[]'::jsonb
+           )
+           FROM round_game_players p
+           WHERE p.round_id = r.id
+         ) ELSE '[]'::jsonb END AS game_players,
+
+         CASE WHEN r.finished_at IS NOT NULL THEN (
+           SELECT COALESCE(
+             jsonb_agg(
+               jsonb_build_object(
+                 'hole_number', h.hole_number,
+                 'player_game_data', h.player_game_data,
+                 'team_scores', h.team_scores,
+                 'hole_game_data', h.hole_game_data
+               ) ORDER BY h.hole_number
+             ),
+             '[]'::jsonb
+           )
+           FROM round_game_holes h
+           WHERE h.round_id = r.id
+         ) ELSE '[]'::jsonb END AS game_holes
+
        FROM rounds r
-       JOIN round_games g ON g.round_id = r.id
+
+       JOIN round_games g
+         ON g.round_id = r.id
+
        WHERE r.user_id = $1
          AND r.linked_master_round_id IS NULL
          AND g.game_format <> 'stroke_play'
-       ORDER BY r.created_at DESC NULLS LAST, r.id DESC
+
+       ORDER BY
+         r.created_at DESC NULLS LAST,
+         r.id DESC
+
        LIMIT 100`,
-      [Number(req.user.id)]
+      [ownerId]
     );
+
+    const rounds = rows.map(row => {
+      const {
+        game_players,
+        game_holes,
+        settings_json,
+        ...round
+      } = row;
+
+      let score_label = "Open";
+
+      if (round.finished_at) {
+        try {
+          const viewer = game_players.find(
+            p => Number(p.user_id) === ownerId
+          );
+
+          const summary = summariseGameRound(
+            row,
+            game_players,
+            game_holes
+          );
+
+          score_label = gameRoundCardScore(
+            row,
+            summary,
+            viewer
+          );
+
+        } catch (err) {
+          console.warn(
+            "GAME ROUND CARD SCORE:",
+            round.round_id,
+            err.message
+          );
+        }
+      }
+
+      return {
+        ...round,
+        score_label
+      };
+    });
 
     return res.json({
       ok: true,
-      rounds: rows
+      rounds
     });
 
   } catch (err) {
