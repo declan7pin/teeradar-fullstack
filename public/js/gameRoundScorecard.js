@@ -3061,78 +3061,216 @@ setToast(
   // ==========================================================
 
   function renderLists() {
-    if (!enabled || !sameAccount()) return;
+  if (!enabled || !sameAccount()) return;
 
-    const active = activeRoundList;
-    const recent = roundsListEl;
+  const active = activeRoundList;
+  const recent = roundsListEl;
 
-    document.querySelectorAll(".tr-game-list-item")
-      .forEach(n => n.remove());
+  const legacyDates = new Map(
+    (roundsCache || []).map(r => [
+      String(r.id),
+      new Date(r.created_at).getTime()
+    ])
+  );
 
-    const courseQ = String(
-      roundCourseFilter?.value || ""
-    ).trim().toLowerCase();
+  document
+    .querySelectorAll(".tr-game-list-item")
+    .forEach(n => n.remove());
 
-    const dateQ = String(
-      roundDateFilter?.value || ""
-    ).trim();
+  const courseQ = String(
+    roundCourseFilter?.value || ""
+  ).trim().toLowerCase();
 
-    for (const r of gameRows) {
-      const finished = Boolean(r.finished_at);
+  const dateQ = String(
+    roundDateFilter?.value || ""
+  ).trim();
 
-      if (
-        finished &&
+  for (const r of gameRows) {
+    const finished = Boolean(r.finished_at);
+
+    if (
+      finished &&
+      (
         (
-          (
-            courseQ &&
-            !(r.course + " " + (r.layout || ""))
-              .toLowerCase().includes(courseQ)
-          ) ||
-          (
-            dateQ &&
-            dateOnlyFromRound(r) !== dateQ
-          )
+          courseQ &&
+          !(r.course + " " + (r.layout || ""))
+            .toLowerCase().includes(courseQ)
+        ) ||
+        (
+          dateQ &&
+          dateOnlyFromRound(r) !== dateQ
         )
-      ) continue;
+      )
+    ) continue;
 
-      const item = el(
-        "div",
-        null,
-        (
-          finished
-            ? "roundItem"
-            : "activeRoundCard"
-        ) + " tr-game-list-item"
-      );
+    const item = el(
+      "div",
+      null,
+      (
+        finished
+          ? "roundItem"
+          : "activeRoundCard"
+      ) + " tr-game-list-item"
+    );
 
+    item.dataset.gameRoundId =
+      String(r.round_id);
+
+    // Keep existing active game cards unchanged.
+
+    if (!finished) {
       item.append(
-        el("strong", r.course || "Golf round"),
+        el(
+          "strong",
+          r.course || "Golf round"
+        ),
 
         el(
           "p",
-          names[r.game_format] +
+          (names[r.game_format] || r.game_format) +
             " · " + r.holes + " holes",
           "muted"
         ),
 
         button(
-          finished
-            ? "View scorecard"
-            : "Open scorecard & GPS",
-
+          "Open scorecard & GPS",
           () => openRound(r.round_id)
         )
       );
 
-      (finished ? recent : active).append(item);
+      active.append(item);
+
+      continue;
     }
 
-    activeRoundSection.style.display =
-      active.children.length ? "block" : "none";
+    // Same design as normal Recent Rounds cards.
 
-    roundsEmptyEl.style.display =
-      recent.children.length ? "none" : "block";
+    const top = el(
+      "div",
+      null,
+      "top"
+    );
+
+    const info = el("div");
+
+    const course =
+      r.course || "Golf round";
+
+    const titleParts = [course];
+
+    if (
+      r.layout &&
+      r.layout.toLowerCase() !== course.toLowerCase()
+    ) {
+      titleParts.push(r.layout);
+    }
+
+    if (
+      Number(r.holes) === 9 &&
+      r.nine_loop
+    ) {
+      titleParts.push(
+        r.nine_loop === "back"
+          ? "Back 9"
+          : "Front 9"
+      );
+    }
+
+    info.append(
+      el(
+        "div",
+        titleParts.join(" — "),
+        "title"
+      ),
+
+      el(
+        "div",
+        [
+          r.state,
+          r.holes + " holes",
+          "Players: " + r.players_count,
+          names[r.game_format] || r.game_format,
+          formatDate(r.created_at)
+        ].filter(Boolean).join(" • "),
+        "meta"
+      )
+    );
+
+    const score = el(
+      "div",
+      r.score_label || "Open",
+      "score"
+    );
+
+    top.append(info, score);
+
+    item.append(top);
+
+    item.tabIndex = 0;
+
+    item.setAttribute("role", "button");
+
+    item.addEventListener(
+      "click",
+      () => openRound(r.round_id)
+    );
+
+    item.addEventListener(
+      "keydown",
+      e => {
+        if (
+          e.key === "Enter" ||
+          e.key === " "
+        ) {
+          e.preventDefault();
+
+          openRound(r.round_id);
+        }
+      }
+    );
+
+    // Insert amongst standard rounds by date.
+
+    const gameTime =
+      new Date(r.created_at).getTime();
+
+    item.dataset.gameCreatedAt =
+      String(gameTime);
+
+    const before = Array.from(
+      recent.children
+    ).find(child => {
+
+      const childTime =
+        child.dataset.gameCreatedAt !== undefined
+          ? Number(child.dataset.gameCreatedAt)
+          : legacyDates.get(
+              String(child.dataset.id)
+            );
+
+      return (
+        Number.isFinite(gameTime) &&
+        Number.isFinite(childTime) &&
+        childTime < gameTime
+      );
+    });
+
+    recent.insertBefore(
+      item,
+      before || null
+    );
   }
+
+  activeRoundSection.style.display =
+    active.children.length
+      ? "block"
+      : "none";
+
+  roundsEmptyEl.style.display =
+    recent.children.length
+      ? "none"
+      : "block";
+}
 
   // ==========================================================
   // CREATE GAME USING THE EXISTING GAME API
