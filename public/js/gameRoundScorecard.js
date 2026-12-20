@@ -758,30 +758,18 @@
       }
     }
 
-    // WOLF PARTNERSHIP
+        // WOLF PARTNERSHIP — same draft as the GPS selection.
 
     if (format === "wolf") {
-      const wolf = (holeNumber - 1) % 4 + 1;
-
       partner = choice(
-        playerName(wolf) + " is the Wolf",
-
-        [
-          ["", "Select partner"],
-          ["lone", "Lone Wolf"],
-
-          ...round.players
-            .filter(p => p.player_number !== wolf)
-            .map(p => [
-              p.player_number,
-              p.player_name
-            ])
-        ],
-
-        details?.lone_wolf
-          ? "lone"
-          : details?.partner_player_number
+        playerName(wolfNumber()) + " is the Wolf",
+        wolfOptions(),
+        holeChoices().wolf
       );
+
+      partner.addEventListener("change", () => {
+        setWolfChoice(partner.value);
+      });
     }
 
     const nav = el("div", null, "premNav");
@@ -904,7 +892,8 @@
         e.box.hidden = j !== active;
       });
 
-      extras.hidden = conceded || !last;
+            extras.hidden = conceded ||
+        (format === "wolf" ? active !== 0 : !last);
 
       title.textContent = conceded
         ? "Match Play"
@@ -1068,10 +1057,28 @@
         );
       }
 
+            const shots = format === "ambrose"
+        ? holeChoices().shots[e.number] || []
+        : null;
+
+      if (shots && shots.length > strokes) {
+        throw new Error(
+          "Team " + e.number + " has " +
+          shots.length +
+          " shot entries but only " +
+          strokes +
+          " strokes. Correct the selections or score."
+        );
+      }
+
       return {
         ...number,
         strokes,
-        putts
+        putts,
+
+        ...(shots
+          ? { selected_shots: shots.slice() }
+          : {})
       };
     });
 
@@ -1098,17 +1105,19 @@
       }
     }
 
-    if (format === "wolf") {
-      if (!partner?.value) {
+       if (format === "wolf") {
+      const selected = holeChoices().wolf;
+
+      if (!selected) {
         throw new Error(
-          "Select a partner or Lone Wolf."
+          "Select a Wolf partner or Lone Wolf."
         );
       }
 
       body.partner_player_number =
-        partner.value === "lone"
+        selected === "lone"
           ? null
-          : Number(partner.value);
+          : Number(selected);
     }
 
     return body;
@@ -1165,7 +1174,15 @@
           : h
       );
 
-            summary = data.summary;
+                  summary = data.summary;
+
+      if (
+        ["wolf", "ambrose"].includes(round.game_format)
+      ) {
+        clearHoleChoices(n);
+        closeHoleActions();
+        actionScreenKey = "";
+      }
 
       dirty = false;
 
@@ -1214,8 +1231,20 @@
         "DELETE"
       );
 
-      if (!data?.ok || data.deleted !== 1) {
+            if (!data?.ok || data.deleted !== 1) {
         throw new Error("Game was not deleted.");
+      }
+
+      if (
+        ["wolf", "ambrose"].includes(round.game_format)
+      ) {
+        for (
+          let n = 1;
+          n <= round.holes_count;
+          n++
+        ) {
+          clearHoleChoices(n);
+        }
       }
 
       await exitGame(true);
@@ -1457,6 +1486,114 @@
     }
   `;
 
+    style.textContent += `
+    #trGameHoleActions,
+    #trGameActionPanel {
+      display:none !important;
+    }
+
+    html.tr-game-round.round-mode #trGameHoleActions:not([hidden]),
+    html.tr-game-round.round-mode #trGameActionPanel:not([hidden]) {
+      display:block !important;
+      position:fixed;
+      left:50%;
+      transform:translateX(-50%);
+      box-sizing:border-box;
+      background:#fff;
+      color:#10262b;
+      box-shadow:0 5px 20px rgba(0,0,0,.25);
+      border-radius:16px;
+    }
+
+    html.tr-game-round.round-mode #trGameHoleActions:not([hidden]) {
+      top:calc(env(safe-area-inset-top,0px) + 70px);
+      max-width:calc(100% - 150px);
+      width:240px;
+      z-index:1000080;
+    }
+
+    #trGameHoleActions .trg-action-toggle {
+      appearance:none;
+      background:#fff;
+      color:#087d70;
+      border:0;
+      border-radius:16px;
+      width:100%;
+      padding:9px 10px;
+      font-size:14px;
+      font-weight:900;
+      overflow-wrap:anywhere;
+      cursor:pointer;
+    }
+
+    #trGameHoleActions .trg-action-subtitle {
+      display:block;
+      color:#637083;
+      margin-top:3px;
+      font-size:11px;
+      font-weight:700;
+    }
+
+    html.tr-game-round.round-mode #trGameActionPanel:not([hidden]) {
+      top:50%;
+      transform:translate(-50%,-50%);
+      width:calc(100% - 32px);
+      max-width:420px;
+      max-height:70dvh;
+      overflow-y:auto;
+      padding:16px;
+      z-index:1000190;
+    }
+
+    #trGameActionPanel h3,
+    #trGameActionPanel h4 {
+      margin:12px 0 8px;
+    }
+
+    #trGameActionPanel .trg-bar,
+    #trGameActionPanel .trg-action-row {
+      display:flex;
+      justify-content:space-between;
+      align-items:center;
+      gap:8px;
+    }
+
+    #trGameActionPanel select {
+      width:100%;
+      font-size:16px;
+    }
+
+    #trGameActionPanel .trg-action-row > span {
+      flex:0 0 58px;
+      font-size:13px;
+    }
+
+    #trGameActionPanel .trg-shot-buttons {
+      display:grid;
+      grid-template-columns:repeat(2,minmax(0,1fr));
+      gap:8px;
+      margin:8px 0;
+    }
+
+    #trGameActionPanel .btn2 {
+      white-space:normal;
+      overflow-wrap:anywhere;
+    }
+
+    #trGameActionPanel .trg-action-note {
+      font-size:12px;
+      margin-bottom:0;
+    }
+
+    html.tr-game-round:has(.premGrid.playScoreOpen) #trGameHoleActions,
+    html.tr-game-round:has(.premGrid.playScoreOpen) #trGameActionPanel,
+    html.tr-game-round:has(#tableWrap:not(.hidden)) #trGameHoleActions,
+    html.tr-game-round:has(#tableWrap:not(.hidden)) #trGameActionPanel {
+      visibility:hidden !important;
+      pointer-events:none !important;
+    }
+  `;
+
   let gpsLoad = null;
   let closing = false;
 
@@ -1547,8 +1684,512 @@
     }
   }
 
-  function updateMapScore() {
+    // ==========================================================
+  // WOLF AND AMBROSE — CURRENT HOLE SELECTIONS
+  // ==========================================================
+
+  const actionBar = el("div");
+  actionBar.id = "trGameHoleActions";
+  actionBar.hidden = true;
+
+  const actionPanel = el("div");
+  actionPanel.id = "trGameActionPanel";
+  actionPanel.hidden = true;
+
+  actionPanel.setAttribute(
+    "aria-label",
+    "Game hole selections"
+  );
+
+  document.body.append(actionBar, actionPanel);
+
+  const actionDrafts = new Map();
+
+  let actionScreenKey = "";
+  let shotTeam = null;
+
+  function actionKey(n = holeNumber) {
+    return "teeradar.game.hole.v1." +
+      round.players[0].user_id + "." +
+      round.round_id + "." + n;
+  }
+
+  function holeChoices() {
+    const h = round.holes.find(
+      h => h.hole_number === holeNumber
+    );
+
+    const revision = String(h?.updated_at ?? "");
+    const key = actionKey();
+
+    let draft = actionDrafts.get(key);
+
+    if (!draft) {
+      try {
+        draft = JSON.parse(
+          localStorage.getItem(key) || "null"
+        );
+      } catch {}
+    }
+
+    if (
+      draft?.revision === revision &&
+      draft.shots &&
+      typeof draft.wolf === "string"
+    ) {
+      return draft;
+    }
+
+    const result = h?.hole_game_data?.result;
+    const shots = {};
+
+    for (
+      const team of round.settings_json?.teams || []
+    ) {
+      const n = team.team_number;
+
+      const saved =
+        h?.team_scores?.[n]?.selected_shots;
+
+      shots[n] = Array.isArray(saved)
+        ? saved.slice()
+        : [];
+    }
+
+    return {
+      revision,
+
+      wolf: result?.lone_wolf
+        ? "lone"
+        : String(result?.partner_player_number ?? ""),
+
+      shots
+    };
+  }
+
+  function storeHoleChoices(draft) {
+    const key = actionKey();
+
+    actionDrafts.set(key, draft);
+
+    try {
+      localStorage.setItem(
+        key,
+        JSON.stringify(draft)
+      );
+    } catch {}
+  }
+
+  function clearHoleChoices(n) {
+    const key = actionKey(n);
+
+    actionDrafts.delete(key);
+
+    try {
+      localStorage.removeItem(key);
+    } catch {}
+  }
+
+  function closeHoleActions() {
+    actionPanel.hidden = true;
+  }
+
+  function wolfNumber() {
+    return (holeNumber - 1) % 4 + 1;
+  }
+
+  function wolfOptions() {
+    return [
+      ["", "Select partner"],
+      ["lone", "Lone Wolf"],
+
+      ...round.players
+        .filter(
+          p => p.player_number !== wolfNumber()
+        )
+        .map(p => [
+          String(p.player_number),
+          p.player_name
+        ])
+    ];
+  }
+
+  function setWolfChoice(value) {
+    if (
+      !isOpen() ||
+      busy ||
+      closing ||
+      round.finished_at ||
+      !sameAccount()
+    ) return;
+
+    if (
+      !wolfOptions().some(([v]) => v === value)
+    ) return;
+
+    const draft = holeChoices();
+
+    draft.wolf = value;
+
+    storeHoleChoices(draft);
+
+    if (partner) {
+      partner.value = value;
+    }
+
+    updateHoleActions(true);
+  }
+
+  function wolfSideText(value) {
+    if (!value) {
+      return "Choose partner after tee shots";
+    }
+
+    if (value === "lone") {
+      return "Lone Wolf";
+    }
+
+    return "Partner: " +
+      playerName(Number(value));
+  }
+
+  function updateHoleActions(force = false) {
+    if (
+      !isOpen() ||
+      !["wolf", "ambrose"].includes(round.game_format)
+    ) {
+      actionBar.hidden = true;
+
+      closeHoleActions();
+
+      actionScreenKey = "";
+
+      return;
+    }
+
+    const key = actionKey();
+
+    if (key !== actionScreenKey) {
+      actionScreenKey = key;
+
+      shotTeam =
+        round.players[0]?.team_number;
+
+      closeHoleActions();
+
+      force = true;
+    }
+
+    if (!force) return;
+
+    const draft = holeChoices();
+
+    actionBar.replaceChildren();
+
+    const label = round.game_format === "wolf"
+      ? "Wolf: " + playerName(wolfNumber())
+      : "Ambrose · Selected shots";
+
+    const control = button(label, () => {
+      if (
+        busy ||
+        closing ||
+        !sameAccount()
+      ) return;
+
+      if (!actionPanel.hidden) {
+        closeHoleActions();
+
+      } else {
+        actionPanel.hidden = false;
+        renderHoleActionPanel();
+      }
+    });
+
+    control.className = "trg-action-toggle";
+
+    control.append(
+      el(
+        "span",
+
+        round.game_format === "wolf"
+          ? wolfSideText(draft.wolf)
+          : "Record or edit a shot",
+
+        "trg-action-subtitle"
+      )
+    );
+
+    actionBar.append(control);
+    actionBar.hidden = false;
+
+    if (!actionPanel.hidden) {
+      renderHoleActionPanel();
+    }
+  }
+
+  function renderHoleActionPanel() {
+    if (!isOpen() || actionPanel.hidden) return;
+
+    const draft = holeChoices();
+
+    const readOnly =
+      Boolean(round.finished_at);
+
+    const scroll = actionPanel.scrollTop;
+
+    actionPanel.replaceChildren();
+
+    const header = el("div", null, "trg-bar");
+
+    header.append(
+      el(
+        "strong",
+        "Hole " + physicalHole(holeNumber)
+      ),
+
+      button("Close", closeHoleActions)
+    );
+
+    actionPanel.append(header);
+
+    // ======================================================
+    // WOLF PARTNER SELECTION
+    // ======================================================
+
+    if (round.game_format === "wolf") {
+      const wolf = wolfNumber();
+
+      actionPanel.append(
+        el("h3", "Wolf: " + playerName(wolf))
+      );
+
+      const select = el("select");
+
+      select.setAttribute(
+        "aria-label",
+        "Wolf partner"
+      );
+
+      for (const [v, label] of wolfOptions()) {
+        option(select, v, label);
+      }
+
+      select.value = draft.wolf;
+      select.disabled = readOnly;
+
+      select.addEventListener("change", () => {
+        setWolfChoice(select.value);
+      });
+
+      actionPanel.append(select);
+
+      if (draft.wolf) {
+        const side = [wolf];
+
+        if (draft.wolf !== "lone") {
+          side.push(Number(draft.wolf));
+        }
+
+        actionPanel.append(
+          el(
+            "p",
+            "Wolf side: " +
+              side.map(playerName).join(" · ")
+          ),
+
+          el(
+            "p",
+            "Opponents: " +
+              round.players
+                .filter(
+                  p => !side.includes(p.player_number)
+                )
+                .map(p => p.player_name)
+                .join(" · ")
+          )
+        );
+      }
+
+    // ======================================================
+    // AMBROSE SELECTED SHOTS
+    // ======================================================
+
+    } else {
+      const teams =
+        round.settings_json?.teams || [];
+
+      const team = teams.find(
+        t => t.team_number === shotTeam
+      ) || teams[0];
+
+      if (!team) return;
+
+      const n = team.team_number;
+
+      shotTeam = n;
+
+      const teamSelect = el("select");
+
+      teamSelect.setAttribute(
+        "aria-label",
+        "Select team"
+      );
+
+      for (const t of teams) {
+        option(
+          teamSelect,
+          t.team_number,
+          "Team " + t.team_number
+        );
+      }
+
+      teamSelect.value = String(n);
+
+      teamSelect.addEventListener("change", () => {
+        shotTeam = Number(teamSelect.value);
+
+        actionPanel.scrollTop = 0;
+
+        renderHoleActionPanel();
+      });
+
+      actionPanel.append(teamSelect);
+
+      const shots = draft.shots[n] || [];
+
+      function changeShots(next) {
+        if (
+          busy ||
+          closing ||
+          round.finished_at ||
+          !sameAccount()
+        ) return;
+
+        draft.shots[n] = next;
+
+        storeHoleChoices(draft);
+
+        renderHoleActionPanel();
+      }
+
+      actionPanel.append(
+        el("h3", "Shot " + (shots.length + 1))
+      );
+
+      const choices = el(
+        "div",
+        null,
+        "trg-shot-buttons"
+      );
+
+      for (
+        const p of [...team.player_numbers, null]
+      ) {
+        const b = button(
+          p === null
+            ? "Unrecorded / penalty"
+            : playerName(p),
+
+          () => changeShots([...shots, p])
+        );
+
+        b.disabled =
+          readOnly || shots.length >= 99;
+
+        choices.append(b);
+      }
+
+      actionPanel.append(choices);
+
+      if (shots.length) {
+        const undo = button(
+          "Undo last shot",
+          () => changeShots(shots.slice(0, -1))
+        );
+
+        undo.disabled = readOnly;
+
+        actionPanel.append(
+          undo,
+          el("h4", "Recorded selections")
+        );
+
+        shots.forEach((p, i) => {
+          const row = el(
+            "label",
+            null,
+            "trg-action-row"
+          );
+
+          const select = el("select");
+
+          select.setAttribute(
+            "aria-label",
+            "Shot " + (i + 1)
+          );
+
+          option(
+            select,
+            "",
+            "Unrecorded / penalty"
+          );
+
+          for (
+            const member of team.player_numbers
+          ) {
+            option(
+              select,
+              member,
+              playerName(member)
+            );
+          }
+
+          select.value =
+            p == null ? "" : String(p);
+
+          select.disabled = readOnly;
+
+          select.addEventListener("change", () => {
+            const next = shots.slice();
+
+            next[i] =
+              select.value === ""
+                ? null
+                : Number(select.value);
+
+            changeShots(next);
+          });
+
+          row.append(
+            el("span", "Shot " + (i + 1)),
+            select
+          );
+
+          actionPanel.append(row);
+        });
+      }
+    }
+
+    actionPanel.append(
+      el(
+        "p",
+
+        readOnly
+          ? "This round is finished."
+          : "Selections are saved with the hole score.",
+
+        "muted trg-action-note"
+      )
+    );
+
+    actionPanel.scrollTop = scroll;
+  }
+
+    function updateMapScore() {
     if (!isOpen()) return;
+
+    updateHoleActions();
 
     $("playHoleNumber").textContent =
       physicalHole(holeNumber) +
@@ -1922,6 +2563,55 @@
       }
     }
 
+            // AMBROSE SHOT CONTRIBUTIONS
+
+    if (format === "ambrose") {
+      for (const team of teams) {
+        const s =
+          summary.teams?.[team.team_number] || {};
+
+        const recorded =
+          s.selected_shots_recorded || 0;
+
+        if (!recorded) continue;
+
+        gameTable.append(
+          el(
+            "strong",
+            "Team " + team.team_number +
+              " contributions"
+          )
+        );
+
+        for (const p of team.player_numbers) {
+          const count =
+            s.shot_contributions?.[p] || 0;
+
+          gameTable.append(
+            el(
+              "p",
+              playerName(p) + ": " +
+                count + " selected · " +
+                Math.round(
+                  count / recorded * 100
+                ) + "%",
+              "trg-card-info"
+            )
+          );
+        }
+
+        gameTable.append(
+          el(
+            "p",
+            recorded + " recorded · " +
+              (s.unrecorded_strokes || 0) +
+              " other strokes",
+            "trg-card-info"
+          )
+        );
+      }
+    }
+
     // MATCH PLAY STATUS
 
     if (
@@ -2099,7 +2789,13 @@
         await gpsLoad.catch(() => {});
       }
 
-      dirty = false;
+            dirty = false;
+
+      closeHoleActions();
+
+      actionBar.hidden = true;
+      actionScreenKey = "";
+
       round = null;
       summary = null;
 
@@ -2162,10 +2858,12 @@
     tableWrap.scrollTop = 0;
   }
 
-  function menu(action) {
+    function menu(action) {
     if (!isOpen()) return false;
 
     if (busy || closing) return true;
+
+    closeHoleActions();
 
     switch (action) {
       case "score":
