@@ -713,6 +713,16 @@ body.stats-loading #statsContent{
         aria-selected="false">
         Tracked Shots
       </button>
+            
+      <button
+        class="tab"
+        id="teamStatsTab"
+        type="button"
+        role="tab"
+        aria-selected="false"
+        style="display:none;">
+        Team Stats
+      </button>
 
     </div>
 
@@ -722,9 +732,7 @@ body.stats-loading #statsContent{
   <!-- EXISTING ROUND STATS -->
   <!-- ========================================= -->
 
-  <div id="roundStatsSection">
-
-    <div class="card">
+    <div class="card" id="statsRoundFilters">
       <div class="pill" id="rangePill">Range: Last 5 rounds</div>
 
       <!-- ✅ ADDED: 9 vs 18 toggle (only) -->
@@ -759,6 +767,37 @@ body.stats-loading #statsContent{
   </button>
 </div>
     </div>
+
+        <div
+      class="card"
+      id="gameModeCounts"
+      style="display:none;margin-top:12px;">
+
+      <h2>Games played</h2>
+
+      <div id="gameCountTotal" class="pill"></div>
+
+      <div
+        class="mini"
+        id="gameCountRange"
+        style="margin-top:10px;">
+      </div>
+
+      <table>
+        <thead>
+          <tr>
+            <th>Game format</th>
+            <th>In range</th>
+            <th>All time</th>
+          </tr>
+        </thead>
+
+        <tbody id="gameCountBody"></tbody>
+      </table>
+
+    </div>
+
+  <div id="roundStatsSection">
 
     <div class="grid" style="margin-top:12px">
       <div class="card">
@@ -940,6 +979,100 @@ body.stats-loading #statsContent{
         </div>
 
   </div> <!-- /roundStatsSection -->
+
+    <div
+    id="teamStatsSection"
+    style="display:none;margin-top:12px;">
+
+    <div class="card">
+
+      <h2>Team performance</h2>
+
+      <div class="kpi">
+        <div class="label">
+          Completed team games in range
+        </div>
+
+        <div class="value" id="teamGameCount">
+          0
+        </div>
+      </div>
+
+      <table>
+        <thead>
+          <tr>
+            <th>Game format</th>
+            <th>Played</th>
+            <th>W / L / T</th>
+          </tr>
+        </thead>
+
+        <tbody id="teamGameBody"></tbody>
+      </table>
+
+      <div class="mini">
+        Games without a comparable opponent are
+        included in played, but not wins,
+        losses or ties.
+      </div>
+
+    </div>
+
+    <div class="card" style="margin-top:12px;">
+
+      <h2>Ambrose shot contributions</h2>
+
+      <div class="twoCol">
+
+        <div class="kpi">
+          <div class="label">
+            Your shots selected
+          </div>
+          <div class="value" id="ambroseMine">
+            0
+          </div>
+        </div>
+
+        <div class="kpi">
+          <div class="label">
+            Share of recorded team shots
+          </div>
+          <div class="value" id="ambroseShare">
+            —
+          </div>
+        </div>
+
+        <div class="kpi">
+          <div class="label">
+            Team shots recorded
+          </div>
+          <div class="value" id="ambroseRecorded">
+            0
+          </div>
+        </div>
+
+        <div class="kpi">
+          <div class="label">
+            Unrecorded team strokes
+          </div>
+          <div class="value" id="ambroseUnrecorded">
+            0
+          </div>
+        </div>
+
+      </div>
+
+    </div>
+
+    <div class="card" style="margin-top:12px;">
+
+      <h2>Recent team games</h2>
+
+      <div id="teamRecent"></div>
+
+    </div>
+
+  </div>
 
 
   <!-- ========================================= -->
@@ -1246,6 +1379,8 @@ body.stats-loading #statsContent{
 </div> <!-- /statsContent -->
 
 </div> <!-- /app -->
+
+<script src="./js/gameStatsPage.js?v=1"></script>
 
 <script>
     const API_BASE = "https://teeradar.com.au";
@@ -2089,7 +2224,21 @@ const label = playedHoles < hc
               <div style="font-weight:900">${escapeHtml(r.course)}</div>
               <div class="mini">
   ${dateLabel(r.date)} • ${label} holes
-  ${playedHoles < hc ? " • Incomplete" : ""}
+  ${r.gameFormat
+  ? " • " + escapeHtml(
+      window.TeeRadarGameStats.label(r.gameFormat)
+    )
+  : ""
+}
+
+${playedHoles < hc
+  ? (
+      r.gameFormat
+        ? " • Recorded scores only"
+        : " • Incomplete"
+    )
+  : ""
+}
 </div>
             </div>
             <div class="right" style="text-align:right">
@@ -3014,39 +3163,71 @@ trackedClubStats = Array.isArray(data.clubs)
 
 function switchMyStatsTab(tab) {
 
-  const roundTab =
-    document.getElementById("roundStatsTab");
+  const available =
+    window.TeeRadarGameStats?.available() === true;
 
-  const trackedTab =
-    document.getElementById("trackedShotsTab");
+  if (tab === "team" && !available) {
+    tab = "round";
+  }
 
-  const roundSection =
-    document.getElementById("roundStatsSection");
+  const sections = {
+    round: [
+      "roundStatsTab",
+      "roundStatsSection"
+    ],
 
-  const trackedSection =
-    document.getElementById("trackedShotsSection");
+    tracked: [
+      "trackedShotsTab",
+      "trackedShotsSection"
+    ],
 
-  const showTracked = tab === "tracked";
+    team: [
+      "teamStatsTab",
+      "teamStatsSection"
+    ]
+  };
 
-  roundSection.style.display =
-    showTracked ? "none" : "block";
+  for (
+    const [key, [tabId, sectionId]]
+      of Object.entries(sections)
+  ) {
+    const active = key === tab;
 
-  trackedSection.style.display =
-    showTracked ? "block" : "none";
+    const button =
+      document.getElementById(tabId);
 
-  roundTab.classList.toggle("active", !showTracked);
-  trackedTab.classList.toggle("active", showTracked);
+    button.classList.toggle(
+      "active",
+      active
+    );
 
-  roundTab.setAttribute(
-    "aria-selected",
-    String(!showTracked)
-  );
+    button.setAttribute(
+      "aria-selected",
+      String(active)
+    );
 
-  trackedTab.setAttribute(
-    "aria-selected",
-    String(showTracked)
-  );
+    document.getElementById(
+      sectionId
+    ).style.display =
+      active ? "block" : "none";
+  }
 
+  document.getElementById(
+    "teamStatsTab"
+  ).style.display =
+    available ? "" : "none";
+
+  document.getElementById(
+    "statsRoundFilters"
+  ).style.display =
+    tab === "tracked" ? "none" : "block";
+
+  document.getElementById(
+    "gameModeCounts"
+  ).style.display =
+    available && tab !== "tracked"
+      ? "block"
+      : "none";
 }
 
 document.getElementById("roundStatsTab")
@@ -3058,6 +3239,11 @@ document.getElementById("trackedShotsTab")
   .addEventListener("click", async () => {
     switchMyStatsTab("tracked");
     await loadTrackedClubStats();
+  });
+
+document.getElementById("teamStatsTab")
+  .addEventListener("click", () => {
+    switchMyStatsTab("team");
   });
 
 
@@ -3138,8 +3324,14 @@ let customEndDate = "";
       setHardHoles(stats);
       setStreaks(stats);
 
-      document.getElementById("recent").innerHTML = buildRecent(rounds);
-    }
+          document.getElementById("recent").innerHTML = buildRecent(rounds);
+
+    window.TeeRadarGameStats?.render(
+      matchesHolesFilter,
+      inRange,
+      currentRange
+    );
+}
 
     async function refresh(){
 
@@ -3165,6 +3357,26 @@ let customEndDate = "";
     }
 
     ALL = await loadAllRounds();
+
+if (window.TeeRadarGameStats) {
+  ALL = await window.TeeRadarGameStats.load(
+    ALL,
+    api
+  );
+}
+
+const activeTab =
+  document.getElementById(
+    "trackedShotsTab"
+  ).classList.contains("active")
+    ? "tracked"
+    : document.getElementById(
+        "teamStatsTab"
+      ).classList.contains("active")
+        ? "team"
+        : "round";
+
+switchMyStatsTab(activeTab);
 
     if (debug){
       debug.textContent =
