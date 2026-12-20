@@ -1360,6 +1360,176 @@ router.delete("/rounds/:roundId", async (req, res) => {
   }
 });
 
+// ============================================================
+// FINISH GAME ROUND
+// ============================================================
+
+// Finish a completed game without modifying legacy score tables.
+
+router.post("/rounds/:roundId/finish", async (req, res) => {
+  const ownerId = Number(req.user?.id);
+  const roundId = Number(req.params.roundId);
+
+  if (!validUserId(ownerId)) {
+    return res.status(401).json({
+      ok: false,
+      error: "unauthorised"
+    });
+  }
+
+  if (!validUserId(req.params.roundId)) {
+    return res.status(400).json({
+      ok: false,
+      error: "invalid_round_id"
+    });
+  }
+
+  let client;
+  let transactionOpen = false;
+  let discardClient;
+
+  try {
+    client = await db.connect();
+
+    await client.query("BEGIN");
+
+    transactionOpen = true;
+
+    const { rows: [game] } = await client.query(
+      `SELECT
+         r.id,
+         r.holes,
+         r.finished_at,
+         g.game_format,
+         g.rules_version,
+         g.use_handicap,
+         g.course_snapshot,
+         g.settings_json
+       FROM rounds r
+       JOIN round_games g
+         ON g.round_id = r.id
+       WHERE r.id = $1
+         AND r.user_id = $2
+         AND r.linked_master_round_id IS NULL
+         AND g.game_format <> 'stroke_play'
+       FOR UPDATE OF r, g`,
+      [roundId, ownerId]
+    );
+
+    if (!game) {
+      await client.query("ROLLBACK");
+
+      transactionOpen = false;
+
+      return res.status(404).json({
+        ok: false,
+        error: "game_round_not_found"
+      });
+    }
+
+    const { rows: players } = await client.query(
+      `SELECT *
+       FROM round_game_players
+       WHERE round_id = $1
+       ORDER BY player_number`,
+      [roundId]
+    );
+
+    const { rows: holes } = await client.query(
+      `SELECT *
+       FROM round_game_holes
+       WHERE round_id = $1
+       ORDER BY hole_number`,
+      [roundId]
+    );
+
+    if (
+      !players.length ||
+      ![9, 18].includes(game.holes) ||
+      holes.length !== game.holes ||
+      !holes.every(
+        (h, i) => h.hole_number === i + 1
+      )
+    ) {
+      throw new Error(
+        "Incomplete saved game configuration."
+      );
+    }
+
+    const summary = summariseGameRound(
+      game,
+      players,
+      holes
+    );
+
+    if (summary.complete !== true) {
+      await client.query("ROLLBACK");
+
+      transactionOpen = false;
+
+      return res.status(400).json({
+        ok: false,
+        error: "Complete the game before finishing the round."
+      });
+    }
+
+    const { rows: [finished] } = await client.query(
+      `UPDATE rounds
+       SET finished_at = COALESCE(
+         finished_at,
+         NOW()
+       )
+       WHERE id = $1
+         AND user_id = $2
+       RETURNING
+         id AS round_id,
+         finished_at`,
+      [roundId, ownerId]
+    );
+
+    if (!finished) {
+      throw new Error(
+        "Round could not be finished."
+      );
+    }
+
+    await client.query("COMMIT");
+
+    transactionOpen = false;
+
+    return res.json({
+      ok: true,
+      round: finished,
+      summary
+    });
+
+  } catch (err) {
+    if (transactionOpen) {
+      try {
+        await client.query("ROLLBACK");
+
+      } catch (rollbackError) {
+        discardClient = rollbackError;
+      }
+    }
+
+    console.error(
+      "FINISH GAME ROUND:",
+      err
+    );
+
+    return res.status(500).json({
+      ok: false,
+      error: "game_round_finish_failed"
+    });
+
+  } finally {
+    if (client) {
+      client.release(discardClient);
+    }
+  }
+});
+
 router.put(
   "/rounds/:roundId/holes/:holeNumber",
   createGameHoleHandler(db)
