@@ -1,6 +1,9 @@
 // backend/roundsRoutes.js
 import express from "express";
 import db from "./db.js";
+import {
+  getFinishedIndividualGames
+} from "./gameStats.js";
 import { requireAuth } from "./auth.js";
 
 // ✅ ADDED: record round_played into Postgres analytics
@@ -1125,7 +1128,7 @@ function handicapDiffFromRound(row) {
 async function recalculateTeeRadarHandicap(userId) {
   await ensureTeeRadarHandicapColumns();
 
-  const { rows } =
+  const { rows: legacyRows } =
   await db.query(
     `
     SELECT
@@ -1283,6 +1286,55 @@ async function recalculateTeeRadarHandicap(userId) {
       Number(userId),
     ]
   );
+
+  // ============================================================
+// INCLUDE COMPLETED INDIVIDUAL GAME FORMATS
+// ============================================================
+
+// Read individual game data separately from legacy Stroke Play.
+
+const individualGames =
+  await getFinishedIndividualGames(
+    db,
+    userId
+  );
+
+const individualRows = individualGames
+  .filter(g => g.handicap_eligible === true)
+  .map(g => ({
+    id: g.id,
+
+    holes: g.holes_count,
+
+    course: g.course,
+    state: g.state,
+
+    created_at: g.created_at,
+
+    total_score: g.total_score,
+    total_par: g.total_par,
+
+    holes_entered: g.holes_entered,
+
+    course_rating: g.course_rating,
+    slope_rating: g.slope_rating
+  }));
+
+// Combine both sources chronologically.
+// Preserve the existing behaviour when no eligible games exist.
+
+const rows = individualRows.length
+  ? [
+      ...(legacyRows || []),
+      ...individualRows
+    ]
+      .sort(
+        (a, b) =>
+          new Date(b.created_at).getTime() -
+          new Date(a.created_at).getTime()
+      )
+      .slice(0, 50)
+  : legacyRows;
 
   const played = (rows || [])
     .map((r) => ({
