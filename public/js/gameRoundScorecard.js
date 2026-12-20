@@ -913,14 +913,19 @@
         holeNumber <= 1;
 
       next.textContent =
-        !last
-          ? "Next " + (teamOnly ? "team" : "player") + " →"
-          : locked
-            ? "Next hole →"
-            : holeNumber === round.holes_count ||
-                summary.complete
-              ? "Save hole"
-              : "Save & next →";
+  !last
+    ? "Next " + (teamOnly ? "team" : "player") + " →"
+    : locked
+      ? "Next hole →"
+      : summary.complete ||
+          round.holes.every(
+            h => h.hole_number === holeNumber ||
+              h.hole_game_data?.complete === true
+          )
+        ? "Save round"
+        : holeNumber === round.holes_count
+          ? "Save hole"
+          : "Save & next →";
 
       next.disabled =
         locked &&
@@ -985,16 +990,6 @@
     card.append(edit);
 
     show(0);
-
-    if (summary.complete && !round.finished_at) {
-  card.append(
-    button(
-      "Finish round",
-      finishGame,
-      ""
-    )
-  );
-}
   }
 
   // ==========================================================
@@ -1149,7 +1144,9 @@
     const unlock = lockCard();
 
     const id = round.round_id;
-    const n = holeNumber;
+const n = holeNumber;
+
+let finishAfterSave = false;
 
     setStatus(
       "Saving hole " + physicalHole(n) + "…"
@@ -1198,17 +1195,23 @@
       paintGps(true);
 
       setStatus(
-        "Hole " + physicalHole(n) + " saved."
-      );
+  "Hole " + physicalHole(n) + " saved."
+);
 
-    } catch (err) {
-      setStatus(err.message);
+finishAfterSave = summary.complete === true;
 
-    } finally {
-      busy = false;
-      unlock();
-    }
-  }
+} catch (err) {
+  setStatus(err.message);
+
+} finally {
+  busy = false;
+  unlock();
+}
+
+if (finishAfterSave) {
+  await finishGame();
+}
+}
 
   async function finishGame() {
   if (
@@ -1296,19 +1299,60 @@
       );
     }
 
-    round.finished_at = data.round.finished_at;
+   round.finished_at = data.round.finished_at;
 
-    summary = data.summary;
+summary = data.summary;
 
-    dirty = false;
+dirty = false;
 
-    await exitGame(true);
+// Immediately update the saved game in the round list.
 
-    setToast(
-      leftToast,
-      "Round saved.",
-      true
-    );
+const savedRow = {
+  ...round,
+  holes: round.holes_count,
+  finished_at: data.round.finished_at
+};
+
+gameRows = [
+  savedRow,
+  ...gameRows.filter(
+    r => String(r.round_id) !== String(savedRow.round_id)
+  )
+];
+
+await exitGame(true);
+
+// Clear filters that could hide the saved round.
+
+if (roundCourseFilter) {
+  roundCourseFilter.value = "";
+}
+
+if (roundDateFilter) {
+  roundDateFilter.value = "";
+}
+
+// Automatically open Recent Rounds.
+
+yourRoundsSection?.classList.remove(
+  "roundsCollapsed"
+);
+
+if (toggleRoundsBtn) {
+  toggleRoundsBtn.textContent = "Hide rounds";
+}
+
+renderRoundsList();
+
+yourRoundsSection?.scrollIntoView({
+  block: "start"
+});
+
+setToast(
+  leftToast,
+  "Round saved.",
+  true
+);
 
   } catch (err) {
     alert(err.message);
