@@ -1505,33 +1505,43 @@
       border-radius:16px;
     }
 
-    html.tr-game-round.round-mode #trGameHoleActions:not([hidden]) {
-      top:calc(env(safe-area-inset-top,0px) + 70px);
+        html.tr-game-round.round-mode #trGameHoleActions:not([hidden]) {
+      top:calc(env(safe-area-inset-top,0px) + 12px);
       max-width:calc(100% - 150px);
       width:240px;
+      height:48px;
       z-index:1000080;
     }
 
-    #trGameHoleActions .trg-action-toggle {
+        #trGameHoleActions .trg-action-toggle {
       appearance:none;
       background:#fff;
       color:#087d70;
       border:0;
       border-radius:16px;
       width:100%;
-      padding:9px 10px;
-      font-size:14px;
+      height:48px;
+      padding:5px 8px;
+      box-sizing:border-box;
+      font-size:clamp(12px,3.25vw,14px);
       font-weight:900;
-      overflow-wrap:anywhere;
+      line-height:18px;
+      white-space:nowrap;
+      overflow:hidden;
+      text-overflow:ellipsis;
       cursor:pointer;
     }
 
     #trGameHoleActions .trg-action-subtitle {
       display:block;
       color:#637083;
-      margin-top:3px;
+      margin-top:1px;
       font-size:11px;
+      line-height:14px;
       font-weight:700;
+      white-space:nowrap;
+      overflow:hidden;
+      text-overflow:ellipsis;
     }
 
     html.tr-game-round.round-mode #trGameActionPanel:not([hidden]) {
