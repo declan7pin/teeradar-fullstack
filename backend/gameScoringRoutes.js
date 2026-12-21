@@ -1985,4 +1985,15 @@ router.put(
   createGameHoleHandler(db)
 );
 
+// ============================================================
+// APPLE WATCH GAME SCORING
+// ============================================================
+
+router.put(
+  "/rounds/:roundId/watch/holes/:holeNumber",
+  createGameHoleHandler(db, {
+    watch: true
+  })
+);
+
 export default router;
