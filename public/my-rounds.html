@@ -4596,8 +4596,15 @@ async function registerTeeRadarWatchCommands() {
 
         await Watch.addListener(
       "watchCommand",
-      async (command) => {
-        if (window.TeeRadarGameScorecard?.isOpen?.()) return;
+async (command) => {
+
+  if (window.TeeRadarGameScorecard?.isOpen?.()) {
+
+    await window.TeeRadarGameScorecard
+      .handleWatchCommand?.(command);
+
+    return;
+  }
 
         console.log(
           "⌚ Apple Watch command received:",
@@ -4994,6 +5001,14 @@ if (command.type === "change_hole") {
           confirmation
         );
 
+        if (window.TeeRadarGameScorecard?.isOpen?.()) {
+
+  await window.TeeRadarGameScorecard
+    .refreshWatchScores?.();
+
+  return;
+}
+
         // Invalidate any older live score polling response.
         premiumScoreEditVersion++;
 
@@ -5061,7 +5076,12 @@ let teeRadarWatchSendInProgress = false;
 let teeRadarRoundClosing = false;
     
 async function syncTeeRadarLiveActivity() {
-    if (window.TeeRadarGameScorecard?.isOpen?.()) return;
+
+  if (window.TeeRadarGameScorecard?.isOpen?.()) {
+
+    return window.TeeRadarGameScorecard
+      .syncWatchRound?.();
+  }
   
   if (!teeRadarIsNativeApp()) return;
   if (teeRadarRoundClosing) return;
@@ -21856,7 +21876,7 @@ html.round-mode #scoreTable tfoot td:nth-child(3) {
 </style>
   
 <script src="./js/gameSetupPreview.js?v=2"></script>
-<script src="./js/gameRoundScorecard.js?v=9"></script>
+<script src="./js/gameRoundScorecard.js?v=10"></script>
 
 </body>
 </html>
