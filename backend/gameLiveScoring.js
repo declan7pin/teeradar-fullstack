@@ -1212,7 +1212,18 @@ if (watch) {
            player_game_data = $3::jsonb,
            team_scores = $4::jsonb,
            hole_game_data = $5::jsonb,
-           updated_at = NOW()
+           updated_at = GREATEST(
+  clock_timestamp(),
+  COALESCE(
+    (
+      SELECT MAX(gh.updated_at)
+        + INTERVAL '1 millisecond'
+      FROM round_game_holes gh
+      WHERE gh.round_id = $1
+    ),
+    clock_timestamp()
+  )
+)
          WHERE round_id = $1
            AND hole_number = $2
          RETURNING *`,
