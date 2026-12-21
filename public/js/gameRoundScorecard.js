@@ -1132,7 +1132,15 @@
     let body;
 
     try {
-      body = buildSubmission();
+      body = {
+  ...buildSubmission(),
+
+  expected_revision: revision(
+    round.holes.find(
+      h => h.hole_number === holeNumber
+    )?.updated_at
+  )
+};
 
     } catch (err) {
       setStatus(err.message);
@@ -1145,8 +1153,8 @@
 
     const id = round.round_id;
 const n = holeNumber;
-
 let finishAfterSave = false;
+let reloadAfterConflict = false;
 
     setStatus(
       "Saving hole " + physicalHole(n) + "…"
@@ -1201,11 +1209,32 @@ let finishAfterSave = false;
 finishAfterSave = summary.complete === true;
 
 } catch (err) {
+
   setStatus(err.message);
 
+  if (
+    err.status === 409 &&
+    confirm(
+      "Scores changed on another device. " +
+      "Reload saved scores and discard unsaved " +
+      "score entries for this hole?"
+    )
+  ) {
+
+    dirty = false;
+
+    reloadAfterConflict = true;
+  }
+
 } finally {
+
   busy = false;
+
   unlock();
+}
+
+if (reloadAfterConflict) {
+  await refreshWatchScores();
 }
 
 if (finishAfterSave) {
@@ -1260,7 +1289,8 @@ if (finishAfterSave) {
       }
 
       if (
-        draft?.revision === String(h.updated_at ?? "")
+        draft &&
+revision(draft.revision) === choiceRevision(h)
       ) {
         alert(
           "Save hole " +
@@ -1877,12 +1907,328 @@ setToast(
       round.round_id + "." + n;
   }
 
+  // ==========================================================
+// GAME WATCH SYNCHRONISATION
+// ==========================================================
+
+function revision(value) {
+  const time = Date.parse(value ?? "");
+
+  return Number.isFinite(time)
+    ? new Date(time).toISOString()
+    : "";
+}
+
+function choiceRevision(h) {
+
+  return revision(
+    h?.hole_game_data?.choice_revision ??
+    h?.updated_at
+  );
+}
+
+function roundScoreRevision(r = round) {
+
+  return Math.max(
+    0,
+    ...(r?.holes || []).map(
+      h => Date.parse(h.updated_at || "") || 0
+    )
+  );
+}
+
+function buildWatchPayload() {
+
+  if (
+    !isOpen() ||
+    !sameAccount() ||
+    round.finished_at
+  ) {
+    return null;
+  }
+
+  const p = round.players[0];
+
+  const teamOnly = [
+    "scramble",
+    "ambrose"
+  ].includes(round.game_format);
+
+  const snapshot = teamOnly
+    ? round.course_snapshot
+    : p.settings_json?.course_snapshot ||
+      round.course_snapshot;
+
+  const scoreFor = h => teamOnly
+    ? h?.team_scores?.[p.team_number]
+    : h?.player_game_data?.[p.player_number];
+
+  const par = snapshot.pars[holeNumber - 1];
+
+  const saved = scoreFor(
+    round.holes.find(
+      h => h.hole_number === holeNumber
+    )
+  );
+
+  const totalScoreToPar = round.holes.reduce(
+    (sum, h) => {
+
+      const strokes = scoreFor(h)?.gross_strokes;
+
+      return Number.isInteger(strokes)
+        ? sum + strokes -
+          snapshot.pars[h.hole_number - 1]
+        : sum;
+
+    }, 0
+  );
+
+  return {
+    roundId: String(round.round_id),
+
+    gameFormat: round.game_format,
+
+    courseName: String(
+      round.course || "TeeRadar"
+    ),
+
+    hole: holeNumber,
+
+    totalHoles: round.holes_count,
+
+    par,
+
+    frontDistance:
+      teeRadarDistanceNumber(gpsFrontDistance),
+
+    middleDistance:
+      teeRadarDistanceNumber(gpsMiddleDistance),
+
+    backDistance:
+      teeRadarDistanceNumber(gpsBackDistance),
+
+    holeScore: saved?.gross_strokes ?? par,
+
+    totalScoreToPar,
+
+    playerNumber: p.player_number,
+
+    scoreRevision: roundScoreRevision()
+  };
+}
+
+async function syncWatchRound(force = false) {
+
+  if (
+    !teeRadarIsNativeApp() ||
+    closing ||
+    teeRadarRoundClosing ||
+    teeRadarWatchSendInProgress ||
+    document.visibilityState !== "visible"
+  ) return;
+
+  const Watch =
+    window.Capacitor?.Plugins?.TeeRadarWatch;
+
+  // Use a dedicated native method for game rounds.
+
+  if (
+    typeof Watch?.sendGameRound !== "function"
+  ) return;
+
+  const payload = buildWatchPayload();
+
+  if (!payload) return;
+
+  const {
+    frontDistance,
+    middleDistance,
+    backDistance,
+    ...important
+  } = payload;
+
+  const key = JSON.stringify(important);
+
+  if (
+    !force &&
+    key === teeRadarLastWatchPayloadKey &&
+    Date.now() - teeRadarLastWatchSentAt < 10000
+  ) return;
+
+  teeRadarWatchSendInProgress = true;
+
+  try {
+
+    await Watch.setAuthToken({
+      token: getToken()
+    });
+
+    if (
+      !isOpen() ||
+      closing ||
+      !sameAccount() ||
+      round.finished_at ||
+      String(round.round_id) !== payload.roundId ||
+      holeNumber !== payload.hole ||
+      roundScoreRevision() !== payload.scoreRevision
+    ) return;
+
+    await Watch.sendGameRound(payload);
+
+    teeRadarLastWatchPayloadKey = key;
+
+    teeRadarLastWatchSentAt = Date.now();
+
+  } catch (err) {
+
+    console.warn(
+      "Game Watch sync failed:",
+      err.message
+    );
+
+  } finally {
+
+    teeRadarWatchSendInProgress = false;
+  }
+}
+
+let watchRefreshBusy = false;
+
+async function refreshWatchScores() {
+
+  if (
+    !isOpen() ||
+    closing ||
+    busy ||
+    dirty ||
+    watchRefreshBusy ||
+    !sameAccount() ||
+    round.finished_at ||
+    document.visibilityState !== "visible"
+  ) return false;
+
+  watchRefreshBusy = true;
+
+  const active = round;
+
+  const startingRevision =
+    roundScoreRevision();
+
+  try {
+
+    const data = await request(
+      "/" + active.round_id
+    );
+
+    if (
+      round !== active ||
+      closing ||
+      busy ||
+      dirty ||
+      !sameAccount() ||
+      roundScoreRevision() !== startingRevision ||
+      !data?.ok ||
+      !data.round ||
+      !data.summary ||
+      String(data.round.round_id) !==
+        String(active.round_id)
+    ) return false;
+
+    // Reject older responses.
+
+    if (
+      roundScoreRevision(data.round) <
+      startingRevision
+    ) {
+      return false;
+    }
+
+    const changed =
+      data.round.finished_at !== active.finished_at ||
+      data.round.holes.some(h => {
+
+        const old = active.holes.find(
+          row => row.hole_number === h.hole_number
+        );
+
+        return revision(h.updated_at) !==
+          revision(old?.updated_at);
+      });
+
+    if (changed) {
+
+      round = data.round;
+      summary = data.summary;
+
+      render();
+
+      updateHoleActions(true);
+
+      if (round.finished_at) {
+        await endTeeRadarWatchRound();
+      } else {
+        await syncWatchRound();
+      }
+    }
+
+    return true;
+
+  } catch (err) {
+
+    console.warn(
+      "Game Watch refresh failed:",
+      err.message
+    );
+
+    return false;
+
+  } finally {
+
+    watchRefreshBusy = false;
+  }
+}
+
+async function handleWatchCommand(command) {
+
+  if (
+    !isOpen() ||
+    !sameAccount() ||
+    closing ||
+    round.finished_at ||
+    String(command?.roundId) !==
+      String(round.round_id) ||
+    command.type !== "change_hole"
+  ) return;
+
+  const n = Number(command.hole);
+
+  if (
+    !Number.isInteger(n) ||
+    n < 1 ||
+    n > round.holes_count
+  ) return;
+
+  if (dirty || busy) {
+
+    setStatus(
+      "Save phone changes before changing holes on the Watch."
+    );
+
+  } else {
+
+    changeHole(n);
+  }
+
+  await syncWatchRound(true);
+}
+
   function holeChoices() {
     const h = round.holes.find(
       h => h.hole_number === holeNumber
     );
 
-    const revision = String(h?.updated_at ?? "");
+    const currentRevision = choiceRevision(h);
     const key = actionKey();
 
     let draft = actionDrafts.get(key);
@@ -1896,12 +2242,13 @@ setToast(
     }
 
     if (
-      draft?.revision === revision &&
-      draft.shots &&
-      typeof draft.wolf === "string"
-    ) {
-      return draft;
-    }
+  draft &&
+  revision(draft.revision) === currentRevision &&
+  draft.shots &&
+  typeof draft.wolf === "string"
+) {
+  return draft;
+}
 
     const result = h?.hole_game_data?.result;
     const shots = {};
@@ -1920,9 +2267,9 @@ setToast(
     }
 
     return {
-      revision,
+  revision: currentRevision,
 
-      wolf: result?.lone_wolf
+  wolf: result?.lone_wolf
         ? "lone"
         : String(result?.partner_player_number ?? ""),
 
@@ -2802,20 +3149,28 @@ setToast(
   // ==========================================================
 
   function paintGps(force = false) {
-    if (!isOpen()) return;
+  if (!isOpen()) return;
 
-    updateMapScore();
+  updateMapScore();
 
-    if (gpsEnabled) {
-      updateGpsDistances();
-      updateGpsMapPosition();
-    } else {
-      ensureGpsMap();
-    }
-
-    updateGpsGreenMarker();
-    focusGpsMapOnCurrentHole(force);
+  if (gpsEnabled) {
+    updateGpsDistances();
+    updateGpsMapPosition();
+  } else {
+    ensureGpsMap();
   }
+
+  updateGpsGreenMarker();
+  focusGpsMapOnCurrentHole(force);
+
+  // Reuse the existing native GPS targets.
+
+  void syncNativeGpsHoleTargets();
+
+  // Send the current game state to the Watch.
+
+  void syncWatchRound();
+}
 
   function mountRound() {
     stopLiveScoreSync();
@@ -3429,8 +3784,45 @@ setToast(
       return true;
     },
 
-    refreshGps: paintGps
+        refreshGps: paintGps,
+
+    syncWatchRound,
+
+    refreshWatchScores,
+
+    handleWatchCommand,
+
+    buildWatchPayload
   };
+
+  // Synchronise saved scores while the native
+  // phone app is visible.
+
+  if (teeRadarIsNativeApp()) {
+
+    const tick = async () => {
+
+      if (
+        !isOpen() ||
+        closing ||
+        document.visibilityState !== "visible"
+      ) return;
+
+      await refreshWatchScores();
+
+      await syncWatchRound();
+    };
+
+    setInterval(
+      () => void tick(),
+      3000
+    );
+
+    document.addEventListener(
+      "visibilitychange",
+      () => void tick()
+    );
+  }
 
   const ready = refreshList(true);
 
