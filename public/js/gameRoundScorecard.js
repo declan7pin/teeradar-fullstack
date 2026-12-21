@@ -2025,7 +2025,10 @@ async function syncWatchRound(force = false) {
     closing ||
     teeRadarRoundClosing ||
     teeRadarWatchSendInProgress ||
-    document.visibilityState !== "visible"
+    (
+  document.visibilityState !== "visible" &&
+  !force
+)
   ) return;
 
   const Watch =
