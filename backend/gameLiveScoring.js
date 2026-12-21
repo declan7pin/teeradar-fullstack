@@ -692,13 +692,323 @@ export function summariseGameRound(
 }
 
 // ============================================================
+// WATCH SCORE PATCHES
+// ============================================================
+
+export function calculateWatchGameHole({
+  game,
+  players,
+  previous,
+  holeNumber,
+  input,
+  player
+}) {
+  const format = game.game_format;
+
+  const teamOnly = [
+    "scramble",
+    "ambrose"
+  ].includes(format);
+
+  requireGame(
+    game.rules_version === GAME_RULES_VERSION &&
+    [9, 18].includes(game.holes) &&
+    holeNumber >= 1 &&
+    holeNumber <= game.holes &&
+    previous &&
+    player &&
+    input &&
+    input.player_number === player.player_number,
+    "Invalid Watch game, hole or player."
+  );
+
+  const validation = validateGameTeams({
+    format,
+    playersCount: players.length,
+    players
+  });
+
+  requireGame(
+    validation.valid,
+    "Invalid saved teams."
+  );
+
+  const slot = teamOnly
+    ? player.team_number
+    : player.player_number;
+
+  const expected = teamOnly
+    ? validation.teams.map(t => t.team_number)
+    : players.map(p => p.player_number);
+
+  requireGame(
+    expected.includes(slot),
+    "Invalid Watch score slot."
+  );
+
+  const playerData = {
+    ...previous.player_game_data
+  };
+
+  const teamData = {
+    ...previous.team_scores
+  };
+
+  const data = teamOnly
+    ? teamData
+    : playerData;
+
+  const old = data[slot] || {};
+
+  requireGame(
+    !old.picked_up &&
+    !previous.hole_game_data?.result?.conceded,
+    "Edit picked-up or conceded holes on the phone."
+  );
+
+  const hasStrokes =
+    Object.hasOwn(input, "strokes");
+
+  const hasPutts =
+    Object.hasOwn(input, "putts");
+
+  requireGame(
+    (hasStrokes || hasPutts) &&
+    (!hasStrokes || (
+      Number.isInteger(input.strokes) &&
+      input.strokes >= 1 &&
+      input.strokes <= 30
+    )) &&
+    (!hasPutts || (
+      Number.isInteger(input.putts) &&
+      input.putts >= 0 &&
+      input.putts <= 20
+    )),
+    "Invalid Watch score."
+  );
+
+  const strokes = hasStrokes
+    ? input.strokes
+    : old.gross_strokes ?? null;
+
+  const putts = hasPutts
+    ? input.putts
+    : old.putts ?? null;
+
+  requireGame(
+    strokes === null ||
+    putts === null ||
+    putts <= strokes,
+    "Putts cannot exceed strokes."
+  );
+
+  requireGame(
+    strokes === null ||
+    !Array.isArray(old.selected_shots) ||
+    old.selected_shots.length <= strokes,
+    "Correct selected shots on the phone first."
+  );
+
+  data[slot] = {
+    gross_strokes: strokes,
+    putts,
+    picked_up: false,
+
+    ...(Array.isArray(old.selected_shots)
+      ? {
+          selected_shots: old.selected_shots
+        }
+      : {})
+  };
+
+  // Preserve phone-side selections after Watch saves.
+
+  const choiceRevision =
+    previous.hole_game_data?.choice_revision ??
+    (
+      previous.updated_at
+        ? new Date(previous.updated_at).toISOString()
+        : ""
+    );
+
+  const wasComplete =
+    previous.hole_game_data?.complete === true;
+
+  const allEntered = expected.every(n =>
+    data[n]?.picked_up === true ||
+    Number.isInteger(data[n]?.gross_strokes)
+  );
+
+  // These modes need phone-side decisions or
+  // confirmation before completing a new hole.
+
+  const needsPhone = [
+    "wolf",
+    "ambrose",
+    "shamble",
+    "match_play"
+  ].includes(format);
+
+  if (
+    wasComplete ||
+    (allEntered && !needsPhone)
+  ) {
+
+    const key = teamOnly
+      ? "team_number"
+      : "player_number";
+
+    const entries = expected.map(n => {
+      const entry = data[n];
+
+      return {
+        [key]: n,
+        strokes: entry?.gross_strokes ?? null,
+        putts: entry?.putts ?? null,
+        picked_up: entry?.picked_up === true,
+
+        ...(Array.isArray(entry?.selected_shots)
+          ? {
+              selected_shots: entry.selected_shots
+            }
+          : {})
+      };
+    });
+
+    const body = teamOnly
+      ? { team_scores: entries }
+      : { player_scores: entries };
+
+    if (format === "wolf") {
+      body.partner_player_number =
+        previous.hole_game_data.result
+          .partner_player_number;
+    }
+
+    if (format === "shamble") {
+      body.selected_drives = Object.fromEntries(
+        validation.teams.map(t => [
+          t.team_number,
+          previous.team_scores[t.team_number]
+            ?.selected_drive_player_number
+        ])
+      );
+    }
+
+    const calculated = calculateGameHole({
+      game,
+      players,
+      holeNumber,
+      input: body
+    });
+
+    calculated.hole_game_data.choice_revision =
+      choiceRevision;
+
+    return calculated;
+  }
+
+  // Save scores without inventing missing scores
+  // or prematurely completing the hole.
+
+  return {
+    player_game_data: playerData,
+
+    team_scores: teamData,
+
+    hole_game_data: {
+      ...previous.hole_game_data,
+      complete: false,
+      result: null,
+      watch_draft: true,
+      choice_revision: choiceRevision,
+      rules_version: GAME_RULES_VERSION
+    }
+  };
+}
+
+// ============================================================
+// BUILD WATCH SCORE RESPONSE
+// ============================================================
+
+function buildWatchPlayerScores(
+  game,
+  player,
+  allHoles
+) {
+
+  const teamOnly = [
+    "scramble",
+    "ambrose"
+  ].includes(game.game_format);
+
+  const snapshot = teamOnly
+    ? game.course_snapshot
+    : player.settings_json?.course_snapshot;
+
+  const holeScores = {};
+
+  let totalScoreToPar = 0;
+  let holesWithStrokes = 0;
+
+  for (const h of allHoles) {
+
+    const n = h.hole_number;
+
+    const par =
+      snapshot?.pars?.[n - 1] ?? 4;
+
+    const score = teamOnly
+      ? h.team_scores?.[player.team_number]
+      : h.player_game_data?.[player.player_number];
+
+    const strokes = score?.gross_strokes;
+    const putts = score?.putts;
+
+    const saved = Number.isInteger(strokes);
+
+    if (saved) {
+      totalScoreToPar += strokes - par;
+      holesWithStrokes++;
+    }
+
+    holeScores[n] = {
+      hole: n,
+      par,
+
+      holeScore: saved
+        ? strokes
+        : par,
+
+      hasSavedStrokes: saved,
+
+      ...(saved ? { strokes } : {}),
+
+      ...(Number.isInteger(putts)
+        ? { putts }
+        : {})
+    };
+  }
+
+  return {
+    playerNumber: player.player_number,
+    totalScoreToPar,
+    holesWithStrokes,
+    holeScores
+  };
+}
+
+// ============================================================
 // SAVE GAME HOLE
 // ============================================================
 
 // The existing game router supplies authentication
 // and its test-user gate.
 
-export function createGameHoleHandler(db) {
+export function createGameHoleHandler(
+  db,
+  { watch = false } = {}
+) {
   return async (req, res) => {
     const ownerId = Number(req.user?.id);
     const roundId = Number(req.params.roundId);
@@ -823,12 +1133,43 @@ export function createGameHoleHandler(db) {
         };
       }
 
-      const calculated = calculateGameHole({
-        game,
-        players,
-        holeNumber,
-        input
-      });
+      let watchPlayer = null;
+let calculated;
+
+if (watch) {
+
+  watchPlayer = players.find(
+    p => Number(p.user_id) === ownerId
+  );
+
+  const { rows: [previous] } =
+    await client.query(
+      `SELECT *
+       FROM round_game_holes
+       WHERE round_id = $1
+         AND hole_number = $2`,
+      [roundId, holeNumber]
+    );
+
+  calculated = calculateWatchGameHole({
+    game,
+    players,
+    previous,
+    holeNumber,
+    input: req.body,
+    player: watchPlayer
+  });
+
+} else {
+
+  calculated = calculateGameHole({
+    game,
+    players,
+    holeNumber,
+    input
+  });
+
+}
 
       const { rows: [saved] } = await client.query(
         `UPDATE round_game_holes
@@ -867,16 +1208,31 @@ export function createGameHoleHandler(db) {
         allHoles
       );
 
-      await client.query("COMMIT");
+      const watchResult = watch
+  ? {
+      scoreSaved: true,
 
-      transactionOpen = false;
+      scoreRefreshComplete: true,
 
-      return res.json({
-        ok: true,
-        round_id: roundId,
-        hole: saved,
-        summary
-      });
+      playerScores: buildWatchPlayerScores(
+        game,
+        watchPlayer,
+        allHoles
+      )
+    }
+  : {};
+
+await client.query("COMMIT");
+
+transactionOpen = false;
+
+return res.json({
+  ok: true,
+  round_id: roundId,
+  hole: saved,
+  summary,
+  ...watchResult
+});
 
     } catch (err) {
       if (transactionOpen) {
