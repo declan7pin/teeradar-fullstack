@@ -1093,6 +1093,41 @@ export function createGameHoleHandler(
 
             let input = req.body;
 
+      // Protect against overwriting a newer Watch score.
+
+if (
+  !watch &&
+  input &&
+  Object.hasOwn(input, "expected_revision")
+) {
+
+  const { rows: [revisionRow] } =
+    await client.query(
+      `SELECT updated_at
+       FROM round_game_holes
+       WHERE round_id = $1
+         AND hole_number = $2`,
+      [roundId, holeNumber]
+    );
+
+  const currentRevision =
+    revisionRow?.updated_at
+      ? new Date(revisionRow.updated_at).toISOString()
+      : "";
+
+  if (input.expected_revision !== currentRevision) {
+
+    await client.query("ROLLBACK");
+
+    transactionOpen = false;
+
+    return res.status(409).json({
+      ok: false,
+      error: "Hole scores have changed on another device."
+    });
+  }
+}
+
       // Preserve existing Ambrose shot selections
       // when older clients edit a hole score.
 
@@ -1213,6 +1248,13 @@ if (watch) {
       scoreSaved: true,
 
       scoreRefreshComplete: true,
+
+      scoreRevision: Math.max(
+        0,
+        ...allHoles.map(
+          h => new Date(h.updated_at).getTime() || 0
+        )
+      ),
 
       playerScores: buildWatchPlayerScores(
         game,
