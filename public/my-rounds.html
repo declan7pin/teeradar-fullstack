@@ -5077,10 +5077,15 @@ let teeRadarRoundClosing = false;
     
 async function syncTeeRadarLiveActivity() {
 
-  if (window.TeeRadarGameScorecard?.isOpen?.()) {
+  const gameScreen =
+    window.TeeRadarGameScorecard;
 
-    return window.TeeRadarGameScorecard
-      .syncWatchRound?.();
+  const isGameRound =
+    gameScreen?.isOpen?.() === true;
+
+  if (isGameRound) {
+
+    await gameScreen.syncWatchRound?.();
   }
   
   if (!teeRadarIsNativeApp()) return;
@@ -5093,15 +5098,30 @@ async function syncTeeRadarLiveActivity() {
     window.Capacitor?.Plugins?.TeeRadarWatch;
 
   try {
-    const payload = buildTeeRadarLiveActivityPayload();
+    const payload = isGameRound
+  ? gameScreen.buildWatchPayload?.()
+  : buildTeeRadarLiveActivityPayload();
 
-    if (!payload) return;
+if (!payload) return;
+
+if (isGameRound) {
+
+  payload.holePreviewId = [
+    "game",
+    payload.roundId,
+    payload.hole
+  ].join("-");
+}
 
     // =====================================================
     // SEND CURRENT ROUND TO APPLE WATCH
     // =====================================================
 
-  if (Watch && typeof Watch.sendRound === "function") {
+  if (
+  !isGameRound &&
+  Watch &&
+  typeof Watch.sendRound === "function"
+) {
   const watchData = {
     roundId: String(payload.roundId),
     courseName: payload.courseName,
