@@ -2169,10 +2169,15 @@ async function refreshWatchScores() {
       updateHoleActions(true);
 
       if (round.finished_at) {
-        await endTeeRadarWatchRound();
-      } else {
-        await syncWatchRound();
-      }
+
+  await endTeeRadarWatchRound();
+
+  await endTeeRadarLiveActivity();
+
+} else {
+
+  await syncTeeRadarLiveActivity();
+}
     }
 
     return true;
@@ -3170,9 +3175,7 @@ async function handleWatchCommand(command) {
 
   void syncNativeGpsHoleTargets();
 
-  // Send the current game state to the Watch.
-
-  void syncWatchRound();
+void syncTeeRadarLiveActivity();
 }
 
   function mountRound() {
@@ -3813,7 +3816,7 @@ async function handleWatchCommand(command) {
 
       await refreshWatchScores();
 
-      await syncWatchRound();
+await syncTeeRadarLiveActivity();
     };
 
     setInterval(
