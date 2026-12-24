@@ -1087,7 +1087,14 @@ router.post("/preview", previewGameSetup);
 // ============================================================
 
 router.use("/rounds", (req, res, next) => {
-  const testUserId = process.env.GAME_ROUND_TEST_USER_ID;
+  const testUserId = String(
+    process.env.GAME_ROUND_TEST_USER_ID ?? ""
+  ).trim();
+
+  // Allow all authenticated users when no test account is configured.
+  if (!testUserId) {
+    return next();
+  }
 
   if (
     !validUserId(testUserId) ||
