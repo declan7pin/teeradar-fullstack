@@ -55,6 +55,28 @@ function closeAuth() {
   setMessage("");
 }
 
+function goToReset(email = "") {
+  try {
+    sessionStorage.setItem(
+      "teeradar_reset_email",
+      email.trim()
+    );
+  } catch {}
+
+  window.location.assign("/reset-password.html");
+}
+
+function goToSignup(email = "") {
+  try {
+    localStorage.setItem(
+      "teeradar_prefill_email",
+      email.trim()
+    );
+  } catch {}
+
+  window.location.assign("/index.html?signup=1");
+}
+
 // AUTOCOMPLETE (Home Course Signup)
 function initHomeCourseAutocomplete() {
   const input = $("signupHomeCourseInput");
@@ -128,48 +150,28 @@ window.addEventListener("DOMContentLoaded", () => {
   const showReset = $("showResetView");
   const resetBackToLogin = $("resetBackToLogin");
 
-  if (showSignup) showSignup.addEventListener("click", () => showView("auth-view-signup"));
+  if (showSignup) {
+  showSignup.addEventListener("click", () => {
+    goToSignup($("loginEmail")?.value || "");
+  });
+}
   if (showLogin) showLogin.addEventListener("click", () => showView("auth-view-login"));
-  if (showReset) showReset.addEventListener("click", () => showView("auth-view-reset"));
+  if (showReset) {
+  showReset.addEventListener("click", () => {
+    goToReset($("loginEmail")?.value || "");
+  });
+}
   if (resetBackToLogin) resetBackToLogin.addEventListener("click", () => showView("auth-view-login"));
 
   // ---------- SIGNUP ----------
-  const signupForm = $("signupForm");
-  if (signupForm) {
-    signupForm.addEventListener("submit", async (e) => {
-      e.preventDefault();
-      setMessage("Creating account...");
+const signupForm = $("signupForm");
 
-      try {
-        const email = $("signupEmail").value;
-        const password = $("signupPassword").value;
-
-        const homeCourse = $("signupHomeCourseInput").value || null;
-        const homeCourseId = $("signupHomeCourseId").value || null;
-        const homeCourseState = $("signupHomeCourseState").value || null;
-
-        const result = await postJSON("/api/auth/signup", {
-          email,
-          password,
-          homeCourse,
-          homeCourseId,
-          homeCourseState,
-        });
-
-        // Store user for automatic state/course preload
-        if (result.user) {
-          localStorage.setItem("tr_user", JSON.stringify(result.user));
-        }
-
-        setMessage("Account created. You can now log in.");
-        showView("auth-view-login");
-        $("loginEmail").value = email;
-
-      } catch (err) {
-        setMessage(err.message || "Could not create account", true);
-      }
-    });
-  }
+if (signupForm) {
+  signupForm.addEventListener("submit", (e) => {
+    e.preventDefault();
+    goToSignup($("signupEmail")?.value || "");
+  });
+}
 
   // ---------- LOGIN ----------
   const loginForm = $("loginForm");
@@ -201,31 +203,12 @@ window.addEventListener("DOMContentLoaded", () => {
 
   // ---------- RESET PASSWORD ----------
   const resetForm = $("resetForm");
+
   if (resetForm) {
-    resetForm.addEventListener("submit", async (e) => {
+    resetForm.addEventListener("submit", (e) => {
       e.preventDefault();
-      setMessage("Resetting password...");
 
-      try {
-        const email = $("resetEmail").value;
-        const newPassword = $("resetPassword").value;
-
-        const result = await postJSON("/api/auth/reset", {
-          email,
-          newPassword,
-        });
-
-        if (result.user) {
-          localStorage.setItem("tr_user", JSON.stringify(result.user));
-        }
-
-        setMessage("Password updated. You can now log in.");
-        showView("auth-view-login");
-        $("loginEmail").value = email;
-
-      } catch (err) {
-        setMessage(err.message || "Reset failed", true);
-      }
+      goToReset($("resetEmail")?.value || "");
     });
   }
 });
