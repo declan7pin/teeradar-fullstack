@@ -6,6 +6,7 @@ import bcrypt from "bcryptjs";
 import db from "./db.js";
 import jwt from "jsonwebtoken";
 import crypto from "node:crypto";
+import { createPasswordResetRouter } from "./passwordReset.js";
 import {
   getSessionVersion,
   signSessionToken,
@@ -949,20 +950,12 @@ authRouter.post(
   }
 );
 /* =========================================================
-   RESET PASSWORD
-   Temporarily disabled pending secure email verification
+   SECURE PASSWORD RECOVERY
    ========================================================= */
 
-authRouter.post(
+authRouter.use(
   "/reset",
-  async (req, res) => {
-    return res.status(503).json({
-      ok: false,
-      code: "PASSWORD_RESET_TEMPORARILY_DISABLED",
-      error:
-        "Password recovery is temporarily unavailable while we upgrade our security. Please try again later.",
-    });
-  }
+  createPasswordResetRouter(validateNewPassword)
 );
 
 /* =========================================================
