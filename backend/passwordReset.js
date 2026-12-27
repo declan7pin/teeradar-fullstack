@@ -143,101 +143,183 @@ async function consumeLimit(
   return result.rowCount === 1;
 }
 
-function ipOf(req) {
-  const selectedIP = String(
-    req.ip ||
-    req.socket?.remoteAddress ||
-    "unknown"
+/* =========================================================
+   TRUSTED CLOUDFLARE PROXY NETWORKS
+   ========================================================= */
+
+const trustedCloudflareProxies = new BlockList();
+
+const cloudflareIPv4 = [
+  "103.21.244.0/22",
+  "103.22.200.0/22",
+  "103.31.4.0/22",
+  "104.16.0.0/13",
+  "104.24.0.0/14",
+  "108.162.192.0/18",
+  "131.0.72.0/22",
+  "141.101.64.0/18",
+  "162.158.0.0/15",
+  "172.64.0.0/13",
+  "173.245.48.0/20",
+  "188.114.96.0/20",
+  "190.93.240.0/20",
+  "197.234.240.0/22",
+  "198.41.128.0/17"
+];
+
+const cloudflareIPv6 = [
+  "2400:cb00::/32",
+  "2606:4700::/32",
+  "2803:f800::/32",
+  "2405:b500::/32",
+  "2405:8100::/32",
+  "2a06:98c0::/29",
+  "2c0f:f248::/32"
+];
+
+for (const range of cloudflareIPv4) {
+  const [address, prefix] = range.split("/");
+
+  trustedCloudflareProxies.addSubnet(
+    address,
+    Number(prefix),
+    "ipv4"
   );
+}
 
-  // TEMPORARY PROXY DIAGNOSTIC
+for (const range of cloudflareIPv6) {
+  const [address, prefix] = range.split("/");
 
-  const diagnosticEmail =
-    "teeradar-proxy-diagnostic@example.invalid";
+  trustedCloudflareProxies.addSubnet(
+    address,
+    Number(prefix),
+    "ipv6"
+  );
+}
 
-  const reference =
-    req.body?.proxyReference;
+/* =========================================================
+   NORMALISE IP ADDRESS
+   ========================================================= */
 
-  const proof =
-    req.body?.proxyProof;
+function normaliseProxyIP(value) {
 
-  if (
-    req.body?.email === diagnosticEmail &&
-    typeof reference === "string" &&
-    reference.length <= 64 &&
-    typeof proof === "string" &&
-    /^[a-f0-9]{64}$/.test(proof) &&
-    equalHashes(
-      proof,
-      digest(
-        "proxy-diagnostic",
-        diagnosticEmail,
-        reference
-      )
-    )
-  ) {
-
-    const normalise = value =>
-      String(value || "")
-        .trim()
-        .toLowerCase()
-        .replace(/^::ffff:/, "");
-
-    const forwarded = String(
-      req.headers["x-forwarded-for"] || ""
-    )
-      .split(",")
-      .map(normalise)
-      .filter(Boolean);
-
-    const cloudflareIP = normalise(
-      req.headers["cf-connecting-ip"]
-    );
-
-    const selected = normalise(selectedIP);
-    const expected = normalise(reference);
-
-    const details = {
-      forwardedCount: forwarded.length,
-
-      cloudflareHeaderPresent:
-        !!cloudflareIP,
-
-      selectedMatchesReference:
-        selected === expected,
-
-      cloudflareMatchesReference:
-        cloudflareIP === expected,
-
-      selectedMatchesCloudflare:
-        selected === cloudflareIP,
-
-      selectedMatchesFirstForwarded:
-        selected === forwarded[0],
-
-      selectedMatchesLastForwarded:
-        selected === forwarded.at(-1),
-
-      referenceForwardedPositions:
-        forwarded
-          .map((ip, index) =>
-            ip === expected ? index + 1 : null
-          )
-          .filter(position => position !== null),
-
-      selectedMatchesSocket:
-        selected === normalise(
-          req.socket?.remoteAddress
-        )
-    };
-
-    req.res?.setHeader(
-      "X-TeeRadar-Proxy-Diagnostic",
-      JSON.stringify(details)
-    );
+  if (typeof value !== "string") {
+    return "";
   }
 
-  return selectedIP;
+  let ip = value.trim().toLowerCase();
+
+  if (ip.startsWith("::ffff:")) {
+    const mapped = ip.slice(7);
+
+    if (isIP(mapped) === 4) {
+      return mapped;
+    }
+  }
+
+  const version = isIP(ip);
+
+  if (!version) {
+    return "";
+  }
+
+  if (version === 6) {
+    ip = new URL(
+      "http://[" + ip + "]/"
+    ).hostname.slice(1, -1);
+
+    const mapped = ip.match(
+      /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/
+    );
+
+    if (mapped) {
+      const high = parseInt(mapped[1], 16);
+      const low = parseInt(mapped[2], 16);
+
+      return [
+        high >> 8,
+        high & 255,
+        low >> 8,
+        low & 255
+      ].join(".");
+    }
+  }
+
+  return ip;
+}
+
+function isTrustedCloudflareProxy(ip) {
+
+  const version = isIP(ip);
+
+  if (!version) {
+    return false;
+  }
+
+  return trustedCloudflareProxies.check(
+    ip,
+    version === 4 ? "ipv4" : "ipv6"
+  );
+}
+
+/* =========================================================
+   SECURE CLIENT IP IDENTIFICATION
+   ========================================================= */
+
+function ipOf(req) {
+
+  const selectedIP = normaliseProxyIP(
+    req.ip ||
+    req.socket?.remoteAddress ||
+    ""
+  );
+
+  const cloudflareIP = normaliseProxyIP(
+    req.headers["cf-connecting-ip"]
+  );
+
+  const forwardedHeader =
+    req.headers["x-forwarded-for"];
+
+  const forwarded =
+    typeof forwardedHeader === "string"
+      ? forwardedHeader
+          .split(",")
+          .map(normaliseProxyIP)
+      : [];
+
+  const lastProxy = forwarded.at(-1);
+
+  const previousIP = forwarded.at(-2);
+
+  /*
+   * Only accept Cloudflare's client IP when:
+   *
+   * 1. Express selected the final forwarded proxy.
+   * 2. That proxy belongs to Cloudflare's known network.
+   * 3. The preceding forwarded address matches
+   *    Cloudflare's supplied client address.
+   */
+
+  if (
+    selectedIP &&
+    cloudflareIP &&
+    previousIP &&
+    selectedIP === lastProxy &&
+    previousIP === cloudflareIP &&
+    isTrustedCloudflareProxy(selectedIP)
+  ) {
+    return cloudflareIP;
+  }
+
+  /*
+   * Conservative fallback if the expected
+   * proxy configuration cannot be confirmed.
+   */
+
+  return selectedIP ||
+    normaliseProxyIP(req.socket?.remoteAddress) ||
+    "unknown";
 }
 
 async function uniformDelay(startedAt) {
