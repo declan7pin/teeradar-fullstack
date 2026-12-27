@@ -252,52 +252,17 @@
      */
 
     switchBtn.addEventListener("click", () => {
+  if (loginBusy) return;
 
-      if (loginBusy) return;
+  try {
+    localStorage.setItem(
+      "teeradar_prefill_email",
+      document.getElementById("email").value.trim()
+    );
+  } catch {}
 
-      if (mode === "login") {
-
-        mode = "signup";
-
-        title.textContent = "Create your account";
-
-        sub.textContent =
-          "Save your details and access TeeRadar.";
-
-        nameRow.style.display = "block";
-
-        submitBtn.textContent = "Create account";
-
-        switchBtn.textContent = "Back to login";
-
-        document
-          .getElementById("password")
-          .setAttribute("autocomplete", "new-password");
-
-      } else {
-
-        mode = "login";
-
-        title.textContent = "Login to TeeRadar";
-
-        sub.textContent =
-          "Enter your email and password to continue.";
-
-        nameRow.style.display = "none";
-
-        submitBtn.textContent = "Login";
-
-        switchBtn.textContent = "Create one";
-
-        document
-          .getElementById("password")
-          .setAttribute("autocomplete", "current-password");
-      }
-
-      errBox.style.display = "none";
-      errBox.textContent = "";
-    });
-
+  window.location.assign("/index.html?signup=1");
+});
 
     /*
      * ---------------------------------------------------------
@@ -305,109 +270,18 @@
      * ---------------------------------------------------------
      */
 
-    forgotBtn.addEventListener("click", async () => {
+    forgotBtn.addEventListener("click", () => {
+  if (loginBusy) return;
 
-      const email =
-        document
-          .getElementById("email")
-          .value
-          .trim()
-          .toLowerCase();
+  try {
+    sessionStorage.setItem(
+      "teeradar_reset_email",
+      document.getElementById("email").value.trim()
+    );
+  } catch {}
 
-      if (!email) {
-
-        forgotBox.textContent =
-          "Please enter your email above first.";
-
-        forgotBox.style.display = "block";
-
-        return;
-      }
-
-      forgotBtn.disabled = true;
-
-      forgotBox.textContent =
-        "Creating reset link…";
-
-      forgotBox.style.display = "block";
-
-      try {
-
-        const controller = new AbortController();
-
-        const timeout = setTimeout(() => {
-          controller.abort();
-        }, 15000);
-
-        const res = await fetch(
-          API_BASE + "/api/forgot-password",
-          {
-            method: "POST",
-
-            headers: {
-              "Content-Type": "application/json",
-              "Accept": "application/json"
-            },
-
-            body: JSON.stringify({
-              email
-            }),
-
-            signal: controller.signal
-          }
-        );
-
-        clearTimeout(timeout);
-
-        const raw = await res.text();
-
-        let data = {};
-
-        try {
-          data = raw ? JSON.parse(raw) : {};
-        } catch (e) {
-          console.error(
-            "❌ Invalid forgot-password response:",
-            raw
-          );
-        }
-
-        if (res.ok) {
-
-          forgotBox.innerHTML =
-            "✅ Reset link created. If you're the owner, check the server logs for the link.";
-
-        } else {
-
-          forgotBox.textContent =
-            data.error ||
-            data.message ||
-            "Could not create reset link.";
-        }
-
-      } catch (e) {
-
-        console.error(
-          "❌ Forgot password failed:",
-          e
-        );
-
-        if (e?.name === "AbortError") {
-
-          forgotBox.textContent =
-            "The request took too long. Please try again.";
-
-        } else {
-
-          forgotBox.textContent =
-            "Server error. Please try again.";
-        }
-
-      } finally {
-
-        forgotBtn.disabled = false;
-      }
-    });
+  window.location.assign("/reset-password.html");
+});
 
 
     /*
