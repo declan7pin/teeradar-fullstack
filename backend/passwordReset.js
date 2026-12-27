@@ -143,11 +143,100 @@ async function consumeLimit(
 }
 
 function ipOf(req) {
-  return String(
+  const selectedIP = String(
     req.ip ||
     req.socket?.remoteAddress ||
     "unknown"
   );
+
+  // TEMPORARY PROXY DIAGNOSTIC
+
+  const diagnosticEmail =
+    "teeradar-proxy-diagnostic@example.invalid";
+
+  const reference =
+    req.body?.proxyReference;
+
+  const proof =
+    req.body?.proxyProof;
+
+  if (
+    req.body?.email === diagnosticEmail &&
+    typeof reference === "string" &&
+    reference.length <= 64 &&
+    typeof proof === "string" &&
+    /^[a-f0-9]{64}$/.test(proof) &&
+    equalHashes(
+      proof,
+      digest(
+        "proxy-diagnostic",
+        diagnosticEmail,
+        reference
+      )
+    )
+  ) {
+
+    const normalise = value =>
+      String(value || "")
+        .trim()
+        .toLowerCase()
+        .replace(/^::ffff:/, "");
+
+    const forwarded = String(
+      req.headers["x-forwarded-for"] || ""
+    )
+      .split(",")
+      .map(normalise)
+      .filter(Boolean);
+
+    const cloudflareIP = normalise(
+      req.headers["cf-connecting-ip"]
+    );
+
+    const selected = normalise(selectedIP);
+    const expected = normalise(reference);
+
+    const details = {
+      forwardedCount: forwarded.length,
+
+      cloudflareHeaderPresent:
+        !!cloudflareIP,
+
+      selectedMatchesReference:
+        selected === expected,
+
+      cloudflareMatchesReference:
+        cloudflareIP === expected,
+
+      selectedMatchesCloudflare:
+        selected === cloudflareIP,
+
+      selectedMatchesFirstForwarded:
+        selected === forwarded[0],
+
+      selectedMatchesLastForwarded:
+        selected === forwarded.at(-1),
+
+      referenceForwardedPositions:
+        forwarded
+          .map((ip, index) =>
+            ip === expected ? index + 1 : null
+          )
+          .filter(position => position !== null),
+
+      selectedMatchesSocket:
+        selected === normalise(
+          req.socket?.remoteAddress
+        )
+    };
+
+    req.res?.setHeader(
+      "X-TeeRadar-Proxy-Diagnostic",
+      JSON.stringify(details)
+    );
+  }
+
+  return selectedIP;
 }
 
 async function uniformDelay(startedAt) {
