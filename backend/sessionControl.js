@@ -7,7 +7,20 @@ const JWT_SECRET =
   process.env.AUTH_SECRET ||
   "";
 
-// Retrieve the current global session version.
+/* =========================================================
+   SESSION REVOKED ERROR
+   ========================================================= */
+
+function sessionRevoked() {
+  const error = new Error("Session revoked");
+  error.code = "SESSION_REVOKED";
+  return error;
+}
+
+/* =========================================================
+   GLOBAL SESSION VERSION
+   ========================================================= */
+
 export async function getSessionVersion(client = db) {
   const result = await client.query(`
     SELECT session_version
@@ -22,23 +35,63 @@ export async function getSessionVersion(client = db) {
   return String(result.rows[0].session_version);
 }
 
-// Create an access token using the current session version.
+/* =========================================================
+   INDIVIDUAL USER SESSION VERSION
+   ========================================================= */
+
+export async function getUserSessionVersion(
+  userId,
+  client = db
+) {
+  const result = await client.query(
+    `
+      SELECT auth_session_version
+      FROM users
+      WHERE id = $1
+    `,
+    [userId]
+  );
+
+  if (result.rowCount !== 1) {
+    throw sessionRevoked();
+  }
+
+  return String(
+    result.rows[0].auth_session_version
+  );
+}
+
+/* =========================================================
+   SIGN ACCESS TOKEN
+   ========================================================= */
+
 export async function signSessionToken(
   user,
-  sessionVersion
+  sessionVersion,
+  userSessionVersion
 ) {
   if (!JWT_SECRET) {
     throw new Error("JWT_SECRET not configured");
   }
 
-  const version =
-    sessionVersion ?? await getSessionVersion();
+  const globalVersion =
+    sessionVersion ??
+    await getSessionVersion();
+
+  const individualVersion =
+    userSessionVersion ??
+    await getUserSessionVersion(user.id);
 
   return jwt.sign(
     {
       id: user.id,
       email: user.email,
-      sessionVersion: String(version)
+
+      sessionVersion: String(globalVersion),
+
+      userSessionVersion: String(
+        individualVersion
+      )
     },
     JWT_SECRET,
     {
@@ -48,7 +101,10 @@ export async function signSessionToken(
   );
 }
 
-// Verify the signature and global session version.
+/* =========================================================
+   VERIFY ACCESS TOKEN
+   ========================================================= */
+
 export async function verifySessionToken(token) {
   if (!JWT_SECRET) {
     throw new Error("JWT_SECRET not configured");
@@ -57,21 +113,62 @@ export async function verifySessionToken(token) {
   const payload = jwt.verify(
     token,
     JWT_SECRET,
-    { algorithms: ["HS256"] }
+    {
+      algorithms: ["HS256"]
+    }
   );
 
-  const currentVersion = await getSessionVersion();
+  if (
+    !payload ||
+    typeof payload !== "object" ||
+    !/^[1-9]\d*$/.test(String(payload.id ?? ""))
+  ) {
+    throw sessionRevoked();
+  }
 
-  // Existing tokens remain valid until the first
-  // forced logout is performed.
-  const tokenVersion = String(
+  const result = await db.query(
+    `
+      SELECT
+        sc.session_version,
+        u.auth_session_version
+      FROM users u
+      CROSS JOIN auth_session_control sc
+      WHERE u.id = $1
+        AND sc.id = 1
+    `,
+    [payload.id]
+  );
+
+  if (result.rowCount !== 1) {
+    throw sessionRevoked();
+  }
+
+  const currentGlobalVersion = String(
+    result.rows[0].session_version
+  );
+
+  const currentUserVersion = String(
+    result.rows[0].auth_session_version
+  );
+
+  /*
+   * Maintain compatibility with existing tokens.
+   * Older tokens are treated as individual version 1.
+   */
+
+  const tokenGlobalVersion = String(
     payload.sessionVersion ?? "1"
   );
 
-  if (tokenVersion !== currentVersion) {
-    const error = new Error("Session revoked");
-    error.code = "SESSION_REVOKED";
-    throw error;
+  const tokenUserVersion = String(
+    payload.userSessionVersion ?? "1"
+  );
+
+  if (
+    tokenGlobalVersion !== currentGlobalVersion ||
+    tokenUserVersion !== currentUserVersion
+  ) {
+    throw sessionRevoked();
   }
 
   return payload;
