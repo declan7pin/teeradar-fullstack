@@ -27,8 +27,20 @@ const JWT_SECRET =
   process.env.AUTH_SECRET ||
   "";
 
-async function signToken(user, sessionVersion) {
-  return signSessionToken(user, sessionVersion);
+async function signToken(
+  user,
+  sessionVersion,
+  userSessionVersion
+) {
+  if (userSessionVersion == null) {
+    throw new Error("Missing individual session version");
+  }
+
+  return signSessionToken(
+    user,
+    sessionVersion,
+    userSessionVersion
+  );
 }
 
 /* =========================================================
@@ -41,8 +53,10 @@ function hashRefreshToken(token) {
     .update(token)
     .digest("hex");
 }
-
-async function createLoginSession(user) {
+async function createLoginSession(
+  user,
+  expectedPasswordHash
+) {
   const refreshToken = crypto.randomBytes(48).toString("hex");
   const client = await db.connect();
 
@@ -64,7 +78,36 @@ async function createLoginSession(user) {
       sessionControl.rows[0].session_version
     );
 
-    const token = await signToken(user, sessionVersion);
+    const userResult = await client.query(
+  `
+    SELECT
+      id,
+      email,
+      password_hash,
+      auth_session_version
+    FROM users
+    WHERE id = $1
+    FOR UPDATE
+  `,
+  [user.id]
+);
+
+if (
+  userResult.rowCount !== 1 ||
+  userResult.rows[0].password_hash !== expectedPasswordHash
+) {
+  const error = new Error("Session revoked");
+  error.code = "SESSION_REVOKED";
+  throw error;
+}
+
+const currentUser = userResult.rows[0];
+
+const token = await signToken(
+  currentUser,
+  sessionVersion,
+  String(currentUser.auth_session_version)
+);
 
     await client.query(
       `
@@ -110,48 +153,80 @@ async function rotateRefreshToken(token) {
   }
 
   const newToken = crypto.randomBytes(48).toString("hex");
+  const tokenHash = hashRefreshToken(token);
   const client = await db.connect();
 
   try {
     await client.query("BEGIN");
 
     const sessionControl = await client.query(`
-  SELECT session_version
-  FROM auth_session_control
-  WHERE id = 1
-  FOR SHARE
-`);
+      SELECT session_version
+      FROM auth_session_control
+      WHERE id = 1
+      FOR SHARE
+    `);
 
-if (sessionControl.rowCount !== 1) {
-  throw new Error("Session control unavailable");
-}
+    if (sessionControl.rowCount !== 1) {
+      throw new Error("Session control unavailable");
+    }
 
-const sessionVersion = String(
-  sessionControl.rows[0].session_version
-);
-
-    const result = await client.query(
-      `
-        SELECT
-          rt.id,
-          rt.user_id,
-          u.email
-        FROM auth_refresh_tokens rt
-        JOIN users u ON u.id = rt.user_id
-        WHERE rt.token_hash = $1
-          AND rt.revoked_at IS NULL
-          AND rt.expires_at > NOW()
-        FOR UPDATE OF rt
-      `,
-      [hashRefreshToken(token)]
+    const sessionVersion = String(
+      sessionControl.rows[0].session_version
     );
 
-    if (result.rowCount === 0) {
+    const lookup = await client.query(
+      `
+        SELECT user_id
+        FROM auth_refresh_tokens
+        WHERE token_hash = $1
+          AND revoked_at IS NULL
+          AND expires_at > NOW()
+      `,
+      [tokenHash]
+    );
+
+    if (lookup.rowCount !== 1) {
       await client.query("ROLLBACK");
       return null;
     }
 
-    const current = result.rows[0];
+    const userResult = await client.query(
+      `
+        SELECT
+          id,
+          email,
+          auth_session_version
+        FROM users
+        WHERE id = $1
+        FOR UPDATE
+      `,
+      [lookup.rows[0].user_id]
+    );
+
+    if (userResult.rowCount !== 1) {
+      await client.query("ROLLBACK");
+      return null;
+    }
+
+    const currentUser = userResult.rows[0];
+
+    const result = await client.query(
+      `
+        SELECT id
+        FROM auth_refresh_tokens
+        WHERE token_hash = $1
+          AND user_id = $2
+          AND revoked_at IS NULL
+          AND expires_at > NOW()
+        FOR UPDATE
+      `,
+      [tokenHash, currentUser.id]
+    );
+
+    if (result.rowCount !== 1) {
+      await client.query("ROLLBACK");
+      return null;
+    }
 
     await client.query(
       `
@@ -161,7 +236,7 @@ const sessionVersion = String(
           last_used_at = NOW()
         WHERE id = $1
       `,
-      [current.id]
+      [result.rows[0].id]
     );
 
     await client.query(
@@ -178,21 +253,26 @@ const sessionVersion = String(
         )
       `,
       [
-        current.user_id,
+        currentUser.id,
         hashRefreshToken(newToken)
       ]
+    );
+
+    const userSessionVersion = String(
+      currentUser.auth_session_version
     );
 
     await client.query("COMMIT");
 
     return {
-  refreshToken: newToken,
-  sessionVersion,
-  user: {
-    id: current.user_id,
-    email: current.email
-  }
-};
+      refreshToken: newToken,
+      sessionVersion,
+      userSessionVersion,
+      user: {
+        id: currentUser.id,
+        email: currentUser.email
+      }
+    };
 
   } catch (err) {
     try {
@@ -376,6 +456,34 @@ function normaliseEmail(email) {
     .toLowerCase();
 }
 
+function validateNewPassword(password) {
+  if (typeof password !== "string") {
+    return "Password is required.";
+  }
+
+  if (Array.from(password).length < 10) {
+    return "Password must contain at least 10 characters.";
+  }
+
+  if (Buffer.byteLength(password, "utf8") > 72) {
+    return "Password must not exceed 72 bytes.";
+  }
+
+  if (!/[A-Z]/.test(password)) {
+    return "Password must contain at least one uppercase letter.";
+  }
+
+  if (!/[a-z]/.test(password)) {
+    return "Password must contain at least one lowercase letter.";
+  }
+
+  if (!/[0-9]/.test(password)) {
+    return "Password must contain at least one number.";
+  }
+
+  return null;
+}
+
 function normaliseState(state) {
   return String(state || "")
     .trim()
@@ -422,17 +530,22 @@ authRouter.post(
        * Email/password validation
        */
 
-      if (
-        !normEmail ||
-        !password ||
-        String(password).length < 6
-      ) {
-        return res.status(400).json({
-          ok: false,
-          error:
-            "Please enter a valid email and a password of at least 6 characters.",
-        });
-      }
+      if (!normEmail) {
+  return res.status(400).json({
+    ok: false,
+    error: "Please enter a valid email.",
+  });
+}
+
+const passwordError = validateNewPassword(password);
+
+if (passwordError) {
+  return res.status(400).json({
+    ok: false,
+    code: "PASSWORD_REQUIREMENTS_NOT_MET",
+    error: passwordError,
+  });
+}
 
       /*
        * Required profile information
@@ -588,10 +701,13 @@ authRouter.post(
        */
 
       const { token, refreshToken } =
-  await createLoginSession({
-    id: row.id,
-    email: row.email
-  });
+  await createLoginSession(
+    {
+      id: row.id,
+      email: row.email
+    },
+    passwordHash
+  );
 
       /*
        * Return user
@@ -778,10 +894,13 @@ authRouter.post(
        */
 
       const { token, refreshToken } =
-  await createLoginSession({
-    id: user.id,
-    email: user.email
-  });
+  await createLoginSession(
+    {
+      id: user.id,
+      email: user.email
+    },
+    user.password_hash
+  );
 
       return res.json({
         ok: true,
@@ -974,7 +1093,8 @@ authRouter.post("/refresh", async (req, res) => {
 
     const token = await signToken(
   rotated.user,
-  rotated.sessionVersion
+  rotated.sessionVersion,
+  rotated.userSessionVersion
 );
 
     return res.json({
