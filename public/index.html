@@ -510,6 +510,29 @@
       animation:fadeInUp .16s ease-out;
       position:relative;
     }
+    #authBox {
+  box-sizing: border-box;
+  max-height: 90vh;
+  max-height: 90dvh;
+  overflow-y: auto;
+}
+
+.auth-password-rules {
+  list-style: none;
+  padding: 0;
+  margin: 8px 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: #64748b;
+}
+
+.auth-password-rules li[data-met="true"] {
+  color: #087443;
+}
+
+#authPasswordRules[hidden] {
+  display: none !important;
+}
     #authBox h2{
       margin:0 0 4px;
       font-size:18px;
@@ -3189,7 +3212,33 @@ body.website-app-promo-open {
     <p id="authSubtitle">Use this email + password on any device.</p>
 
    <input id="authEmail" class="auth-input" type="email" placeholder="Email" />
-<input id="authPassword" class="auth-input" type="password" placeholder="Password" />
+<input
+  id="authPassword"
+  class="auth-input"
+  type="password"
+  placeholder="Password"
+  autocomplete="current-password"
+/>
+
+<div id="authPasswordRules" hidden>
+  <input
+    id="authConfirmPassword"
+    class="auth-input"
+    type="password"
+    placeholder="Confirm password"
+    aria-label="Confirm password"
+    autocomplete="new-password"
+  />
+
+  <ul
+    id="authPasswordChecklist"
+    class="auth-password-rules"
+  ></ul>
+
+  <p style="font-size:12px;color:#64748b;margin:0 0 8px;">
+    Special characters are optional.
+  </p>
+</div>
 
 <div id="authSignupFields" style="display:none;">
 
@@ -3247,6 +3296,7 @@ body.website-app-promo-open {
 </div>
 
 <script src="/push.js"></script>
+  <script src="/password-policy.js"></script>
   
 <script>
   const ADMIN_EMAIL = "declan7pin@gmail.com";
@@ -3941,6 +3991,21 @@ window.testTeeRadarBiometrics = testTeeRadarBiometrics;
   const authHomeCourseRow = document.getElementById("authHomeCourseRow");
   const authSignupFields =
   document.getElementById("authSignupFields");
+  const authPasswordInput =
+  document.getElementById("authPassword");
+
+const authConfirmPassword =
+  document.getElementById("authConfirmPassword");
+
+const authPasswordRules =
+  document.getElementById("authPasswordRules");
+
+const authPasswordPolicy =
+  window.TeeRadarPasswords?.bind(
+    authPasswordInput,
+    authConfirmPassword,
+    document.getElementById("authPasswordChecklist")
+  );
 
   function hasPaidSubscription() {
     try {
@@ -3962,69 +4027,55 @@ window.testTeeRadarBiometrics = testTeeRadarBiometrics;
   }
 
   function applyAuthView() {
-  if (!authTitle || !authSubtitle || !authSubmit || !authSwitch) return;
+  if (
+    !authTitle ||
+    !authSubtitle ||
+    !authSubmit ||
+    !authSwitch
+  ) return;
 
-  if (authMode === "signup") {
-    authTitle.textContent = "Create account";
-    authSubtitle.textContent =
-      "Create your free TeeRadar account for full access.";
+  const signup = authMode === "signup";
 
-    authSubmit.textContent = "Create account";
-    authSwitch.textContent =
-      "Already have an account? Log in";
+  authTitle.textContent = signup
+    ? "Create account"
+    : "Log in";
 
-    if (authSignupFields) {
-      authSignupFields.style.display = "block";
-    }
+  authSubtitle.textContent = signup
+    ? "Create your free TeeRadar account for full access."
+    : "Use your TeeRadar account details.";
 
-    if (authHomeCourseRow) {
-      authHomeCourseRow.style.display = "block";
-    }
+  authSubmit.textContent = signup
+    ? "Create account"
+    : "Log in";
 
-    if (authForgot) {
-      authForgot.style.display = "none";
-    }
+  authSwitch.textContent = signup
+    ? "Already have an account? Log in"
+    : "Create an account";
 
-  } else if (authMode === "reset") {
-    authTitle.textContent = "Reset password";
-    authSubtitle.textContent =
-      "Enter your email and a new password.";
-
-    authSubmit.textContent = "Reset password";
-    authSwitch.textContent = "Back to log in";
-
-    if (authSignupFields) {
-      authSignupFields.style.display = "none";
-    }
-
-    if (authHomeCourseRow) {
-      authHomeCourseRow.style.display = "none";
-    }
-
-    if (authForgot) {
-      authForgot.style.display = "none";
-    }
-
-  } else {
-    authTitle.textContent = "Log in";
-    authSubtitle.textContent =
-      "Use your TeeRadar account details.";
-
-    authSubmit.textContent = "Log in";
-    authSwitch.textContent = "Create an account";
-
-    if (authSignupFields) {
-      authSignupFields.style.display = "none";
-    }
-
-    if (authHomeCourseRow) {
-      authHomeCourseRow.style.display = "block";
-    }
-
-    if (authForgot) {
-      authForgot.style.display = "block";
-    }
+  if (authSignupFields) {
+    authSignupFields.style.display =
+      signup ? "block" : "none";
   }
+
+  if (authHomeCourseRow) {
+    authHomeCourseRow.style.display = "block";
+  }
+
+  if (authForgot) {
+    authForgot.style.display =
+      signup ? "none" : "block";
+  }
+
+  authPasswordRules.hidden = !signup;
+
+  authPasswordInput.value = "";
+  authConfirmPassword.value = "";
+
+  authPasswordInput.autocomplete = signup
+    ? "new-password"
+    : "current-password";
+
+  authPasswordPolicy?.update();
 }
 
   // ✅ NEW: prefill helpers (used after Stripe success redirect)
@@ -4073,7 +4124,7 @@ window.testTeeRadarBiometrics = testTeeRadarBiometrics;
   }
 
   function openAuthModal(mode) {
-    authMode = mode || "login";
+    authMode = mode === "signup" ? "signup" : "login";
     applyAuthView();
     authModal.style.display = "flex";
 
@@ -4153,10 +4204,17 @@ window.testTeeRadarBiometrics = testTeeRadarBiometrics;
 }
 
   if (authForgot) {
-    authForgot.addEventListener("click", () => {
-      openAuthModal("reset");
-    });
-  }
+  authForgot.addEventListener("click", () => {
+    try {
+      sessionStorage.setItem(
+        "teeradar_reset_email",
+        document.getElementById("authEmail").value.trim()
+      );
+    } catch {}
+
+    window.location.assign("/reset-password.html");
+  });
+}
 
   if (authCloseBtn) {
     authCloseBtn.addEventListener("click", closeAuthModal);
@@ -4239,7 +4297,7 @@ window.testTeeRadarBiometrics = testTeeRadarBiometrics;
   document.getElementById("authEmail").value.trim();
 
 const password =
-  document.getElementById("authPassword").value.trim();
+  document.getElementById("authPassword").value;
 
 const fullName =
   document.getElementById("authFullName")?.value.trim() || "";
@@ -4258,6 +4316,14 @@ const homeCourse =
         return;
       }
       if (authMode === "signup") {
+
+  if (!authPasswordPolicy?.valid()) {
+    alert(
+      "Please meet all password requirements and confirm your password."
+    );
+    return;
+  }
+
   if (!fullName) {
     alert("Please enter your full name.");
     return;
@@ -4274,32 +4340,24 @@ const homeCourse =
   }
 }
 
-      let endpoint = "";
-      let payload = {};
+      const endpoint = authMode === "login"
+  ? "/api/auth/login"
+  : "/api/auth/signup";
 
-      if (authMode === "reset") {
-        endpoint = "/api/auth/reset";
-        payload = { email, password, newPassword: password };
-      } else {
-  endpoint = authMode === "login"
-    ? "/api/auth/login"
-    : "/api/auth/signup";
-
-  payload = authMode === "signup"
-    ? {
-        email,
-        password,
-        fullName,
-        age,
-        state,
-        homeCourse
-      }
-    : {
-        email,
-        password,
-        homeCourse
-      };
-}
+const payload = authMode === "signup"
+  ? {
+      email,
+      password,
+      fullName,
+      age,
+      state,
+      homeCourse
+    }
+  : {
+      email,
+      password,
+      homeCourse
+    };
 
       try {
         const res = await fetch(`${API_BASE}${endpoint}`,{
@@ -4312,12 +4370,6 @@ const homeCourse =
 
         if (!data || !data.ok) {
           alert(data && data.error ? data.error : "Authentication failed.");
-          return;
-        }
-
-        if (authMode === "reset") {
-          alert("Password updated. Please log in with your new password.");
-          openAuthModal("login");
           return;
         }
 
