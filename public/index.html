@@ -1208,13 +1208,12 @@ html.app-mode .app-home {
 
 .app-home-welcome-name {
   display: block;
-  overflow: hidden;
   color: #10212a;
-  font-size: 20px;
-  font-weight: 900;
-  line-height: 1.15;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  font-size: 23px;
+  font-weight: 850;
+  line-height: 1.2;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .app-notification-button {
@@ -1379,6 +1378,70 @@ html.app-mode .app-home {
 .app-search-button-arrow {
   font-size: 20px;
   line-height: 1;
+}
+
+    /* YOUR GOLF DASHBOARD */
+
+#appGolfSection[hidden],
+#appHandicapStatus[hidden] {
+  display: none !important;
+}
+
+.app-handicap-card {
+  padding: 18px;
+  border-radius: 20px;
+
+  background: linear-gradient(
+    135deg,
+    #005e55,
+    #00796b
+  );
+
+  color: #ffffff;
+}
+
+.app-handicap-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+
+  color: #d8f0e9;
+  font-size: 13px;
+  font-weight: 750;
+}
+
+.app-handicap-status {
+  padding: 5px 10px;
+  border: 1px solid rgba(255,255,255,.3);
+  border-radius: 999px;
+
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 800;
+}
+
+.app-handicap-value {
+  margin-top: 8px;
+
+  font-size: 42px;
+  font-weight: 900;
+  line-height: 1.1;
+  letter-spacing: -0.04em;
+
+  font-variant-numeric: tabular-nums;
+}
+
+.app-handicap-value.is-message {
+  font-size: 23px;
+  letter-spacing: -0.02em;
+}
+
+.app-handicap-detail {
+  margin-top: 6px;
+  color: #d8f0e9;
+  font-size: 12px;
+  font-weight: 650;
 }
 
 /* Section headings */
@@ -2727,12 +2790,11 @@ body.website-app-promo-open {
         />
       </div>
 
-      <div class="app-home-welcome">
-        <span class="app-home-welcome-small">Welcome to TeeRadar</span>
-        <span class="app-home-welcome-name" id="appWelcomeName">
-         Find your next tee time
-        </span>
-      </div>
+     <div class="app-home-welcome">
+  <span class="app-home-welcome-name" id="appWelcomeName">
+    Welcome to TeeRadar
+  </span>
+</div>
     </div>
 
     <button
@@ -2774,6 +2836,51 @@ body.website-app-promo-open {
         <span class="app-search-button-arrow">›</span>
             </button>
     </section>
+
+    <!-- YOUR GOLF DASHBOARD -->
+<section id="appGolfSection" hidden>
+
+  <div class="app-section-header">
+    <h2>Your golf</h2>
+
+    <a
+      class="app-section-link"
+      href="/mystats.html"
+    >
+      View my stats ›
+    </a>
+  </div>
+
+  <div class="app-handicap-card">
+
+    <div class="app-handicap-top">
+      <span>TeeRadar handicap</span>
+
+      <span
+        id="appHandicapStatus"
+        class="app-handicap-status"
+        hidden
+      ></span>
+    </div>
+
+    <div
+      id="appHandicapValue"
+      class="app-handicap-value"
+    >
+      —
+    </div>
+
+    <div
+      id="appHandicapDetail"
+      class="app-handicap-detail"
+      aria-live="polite"
+    >
+      Loading handicap…
+    </div>
+
+  </div>
+
+</section>
 
     <!-- FRIENDS LIVE -->
     <section
@@ -5722,6 +5829,137 @@ async function loadAppUpcomingRound() {
   }
 }
 
+  async function loadAppHomeHandicap() {
+
+  if (
+    !document.documentElement.classList.contains("app-mode")
+  ) return;
+
+  const section =
+    document.getElementById("appGolfSection");
+
+  const value =
+    document.getElementById("appHandicapValue");
+
+  const status =
+    document.getElementById("appHandicapStatus");
+
+  const detail =
+    document.getElementById("appHandicapDetail");
+
+  if (!section || !value || !status || !detail) return;
+
+  const token =
+    localStorage.getItem("teeradar_jwt") || "";
+
+  const email =
+    localStorage.getItem("teeradar_user_email") || "";
+
+  section.hidden = !token || !email;
+
+  if (!token || !email) return;
+
+  try {
+
+    const response = await fetch(
+      `${API_BASE}/api/game-scoring/handicap/me`,
+      {
+        method: "GET",
+        cache: "no-store",
+        headers: {
+          Authorization: `Bearer ${token}`
+        }
+      }
+    );
+
+    const data = await response.json();
+
+    if (!response.ok || !data?.ok || !data.player) {
+      throw new Error("Handicap unavailable");
+    }
+
+    // Do not display data from an outdated login session.
+
+    if (
+      localStorage.getItem("teeradar_jwt") !== token ||
+      localStorage.getItem("teeradar_user_email") !== email
+    ) return;
+
+    const player = data.player;
+
+    const handicap = player.handicap;
+
+    const rounds = Number(
+      player.handicap_rounds ??
+      player.rounds ??
+      0
+    );
+
+    const handicapStatus = String(
+      player.handicap_status ??
+      player.status ??
+      "provisional"
+    ).toLowerCase();
+
+    if (
+      handicap === null ||
+      handicap === undefined ||
+      handicap === "" ||
+      !Number.isFinite(Number(handicap))
+    ) {
+
+      value.textContent = "Establish your handicap";
+      value.classList.add("is-message");
+
+      status.hidden = true;
+
+      detail.textContent =
+        "Complete qualifying rounds to build your handicap.";
+
+      return;
+    }
+
+    const handicapNumber = Number(handicap);
+
+    value.classList.remove("is-message");
+
+    value.textContent =
+      handicapNumber < 0
+        ? `+${Math.abs(handicapNumber).toFixed(1)}`
+        : handicapNumber.toFixed(1);
+
+    status.textContent =
+      handicapStatus === "confirmed"
+        ? "Confirmed"
+        : "Provisional";
+
+    status.hidden = false;
+
+    detail.textContent =
+      `${rounds} qualifying round${rounds === 1 ? "" : "s"}`;
+
+  } catch (error) {
+
+    console.warn(
+      "Home handicap unavailable:",
+      error
+    );
+
+    if (
+      localStorage.getItem("teeradar_jwt") !== token ||
+      localStorage.getItem("teeradar_user_email") !== email
+    ) return;
+
+    value.textContent = "Unavailable";
+    value.classList.add("is-message");
+
+    status.hidden = true;
+
+    detail.textContent =
+      "Open My Stats or try again later.";
+  }
+}
+
   function initInstalledAppHome() {
   const isAppMode =
     document.documentElement.classList.contains("app-mode");
@@ -5733,52 +5971,26 @@ async function loadAppUpcomingRound() {
   ).trim();
 
   const welcomeName =
-    document.getElementById("appWelcomeName");
+  document.getElementById("appWelcomeName");
 
-  if (welcomeName) {
-    if (email) {
-      const savedDisplayName = (
-        localStorage.getItem("teeradar_display_name") || ""
-      ).trim();
+const token =
+  localStorage.getItem("teeradar_jwt") || "";
 
-      if (savedDisplayName) {
-        welcomeName.textContent = "Find your next tee time";
-      } else {
-        welcomeName.textContent = "Find your next tee time";
-      }
-    } else {
-      welcomeName.textContent = "Find your next tee time";
-    }
-  }if (welcomeName) {
-  if (email) {
-    const fullName = (
-      localStorage.getItem(
-        "teeradar_full_name"
-      ) ||
-      localStorage.getItem(
-        "teeradar_display_name"
-      ) ||
+const fullName = email && token
+  ? (
+      localStorage.getItem("teeradar_full_name") ||
+      localStorage.getItem("teeradar_display_name") ||
       ""
-    ).trim();
+    ).trim()
+  : "";
 
-    if (fullName) {
-      const firstName =
-        fullName.split(/\s+/)[0];
-
-      welcomeName.textContent =
-        `Hi ${firstName}, find your next tee time`;
-    } else {
-      welcomeName.textContent =
-        "Find your next tee time";
-    }
-  } else {
-    welcomeName.textContent =
-      "Find your next tee time";
-  }
+if (welcomeName) {
+  welcomeName.textContent = email && token
+    ? fullName
+      ? `Hi ${fullName.split(/\s+/)[0]}`
+      : "Hi there"
+    : "Welcome to TeeRadar";
 }
-
-  const appNotificationButton =
-    document.getElementById("appNotificationButton");
 
   const regularNotificationButton =
     document.getElementById("notificationBell");
@@ -5920,6 +6132,8 @@ initSubscriberAlertModal();
 
 initInstalledAppHome();
 initNotificationBell();
+
+loadAppHomeHandicap();
 
 await loadAppUpcomingRound();
 await loadHomeFriendLiveRounds();
