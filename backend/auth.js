@@ -829,157 +829,20 @@ authRouter.post(
     }
   }
 );
-
 /* =========================================================
    RESET PASSWORD
+   Temporarily disabled pending secure email verification
    ========================================================= */
 
 authRouter.post(
   "/reset",
   async (req, res) => {
-    try {
-
-      const {
-        email,
-        newPassword,
-      } = req.body || {};
-
-      const normEmail =
-        normaliseEmail(email);
-
-      if (
-        !normEmail ||
-        !newPassword ||
-        String(newPassword).length < 6
-      ) {
-        return res.status(400).json({
-          ok: false,
-          error:
-            "Invalid email or password",
-        });
-      }
-
-      const passwordHash =
-        await bcrypt.hash(
-          String(newPassword),
-          10
-        );
-
-      const result =
-        await db.query(
-          `
-            UPDATE users
-
-            SET
-              password_hash = $2,
-              last_login = NOW()
-
-            WHERE email = $1
-
-            RETURNING
-              id,
-              email,
-
-              full_name,
-              age,
-              state,
-
-              home_course,
-              home_course_id,
-              home_course_state,
-
-              last_login;
-          `,
-          [
-            normEmail,
-            passwordHash,
-          ]
-        );
-
-      console.log(
-        "🔐 reset: rows =",
-        result.rowCount,
-        "email =",
-        normEmail
-      );
-
-      if (
-        result.rowCount === 0
-      ) {
-        return res.status(404).json({
-          ok: false,
-          error:
-            "Account not found for this email",
-        });
-      }
-
-      const user =
-        result.rows[0];
-
-      /*
-       * Analytics
-       */
-
-      if (
-        analyticsDb?.recordRegisteredUser
-      ) {
-        analyticsDb.recordRegisteredUser(
-          normEmail
-        );
-      }
-
-      /*
-       * Refresh JWT
-       */
-
-      const token =
-        await signToken({
-          id: user.id,
-          email: user.email,
-        });
-
-      return res.json({
-        ok: true,
-
-        token:
-          token || undefined,
-
-        user: {
-          email:
-            user.email,
-
-          fullName:
-            user.full_name || null,
-
-          age:
-            user.age ?? null,
-
-          state:
-            user.state || null,
-
-          homeCourse:
-            user.home_course || null,
-
-          homeCourseId:
-            user.home_course_id || null,
-
-          homeCourseState:
-            user.home_course_state || null,
-        },
-      });
-
-    } catch (err) {
-      console.error(
-        "reset error:",
-        err
-      );
-
-      return res.status(500).json({
-        ok: false,
-        error:
-          "Something went wrong. Please try again.",
-      });
-    }
+    return res.status(503).json({
+      ok: false,
+      code: "PASSWORD_RESET_TEMPORARILY_DISABLED",
+      error:
+        "Password recovery is temporarily unavailable while we upgrade our security. Please try again later.",
+    });
   }
 );
 
