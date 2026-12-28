@@ -1930,17 +1930,49 @@ router.post("/rounds/:roundId/finish", async (req, res) => {
       });
     }
 
-    const { rows: [finished] } = await client.query(
+        const { rows: [finished] } = await client.query(
       `UPDATE rounds
        SET finished_at = COALESCE(
-         finished_at,
-         NOW()
-       )
+             finished_at,
+             NOW()
+           ),
+
+           completed_at = CASE
+             WHEN finished_at IS NULL
+               AND started_at IS NOT NULL
+               AND started_at <= NOW()
+             THEN NOW()
+             ELSE completed_at
+           END,
+
+           duration_seconds = CASE
+             WHEN finished_at IS NULL
+               AND started_at IS NOT NULL
+               AND started_at <= NOW()
+             THEN FLOOR(
+               EXTRACT(EPOCH FROM (NOW() - started_at))
+             )::integer
+             ELSE duration_seconds
+           END,
+
+           duration_source = CASE
+             WHEN finished_at IS NULL
+               AND started_at IS NOT NULL
+               AND started_at <= NOW()
+             THEN 'recorded'
+             ELSE duration_source
+           END
+
        WHERE id = $1
          AND user_id = $2
+
        RETURNING
          id AS round_id,
-         finished_at`,
+         finished_at,
+         started_at,
+         completed_at,
+         duration_seconds,
+         duration_source`,
       [roundId, ownerId]
     );
 
