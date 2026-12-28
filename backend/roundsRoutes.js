@@ -2592,10 +2592,12 @@ export async function createRoundWithSeededHoles({
           player_user_ids,
           shared_upcoming_round_id,
           linked_master_round_id,
-          linked_player_number
+          linked_player_number,
+          started_at
         )
        VALUES (
-  $1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10::jsonb,$11,$12,$13
+  $1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10::jsonb,$11,$12,$13,
+  CASE WHEN $12::integer IS NULL THEN NOW() ELSE NULL END
 )
         RETURNING
   id,
@@ -5061,14 +5063,48 @@ router.post("/:id/finish", requireAuth, async (req, res) => {
       });
     }
 
-    const result = await db.query(
+        const result = await db.query(
       `
       UPDATE rounds
-      SET finished_at = COALESCE(finished_at, NOW())
+      SET finished_at = COALESCE(finished_at, NOW()),
+
+          completed_at = CASE
+            WHEN finished_at IS NULL
+              AND started_at IS NOT NULL
+              AND started_at <= NOW()
+            THEN NOW()
+            ELSE completed_at
+          END,
+
+          duration_seconds = CASE
+            WHEN finished_at IS NULL
+              AND started_at IS NOT NULL
+              AND started_at <= NOW()
+            THEN FLOOR(
+              EXTRACT(EPOCH FROM (NOW() - started_at))
+            )::integer
+            ELSE duration_seconds
+          END,
+
+          duration_source = CASE
+            WHEN finished_at IS NULL
+              AND started_at IS NOT NULL
+              AND started_at <= NOW()
+            THEN 'recorded'
+            ELSE duration_source
+          END
+
       WHERE id = $1
         AND user_id = $2
         AND linked_master_round_id IS NULL
-      RETURNING id, finished_at;
+
+      RETURNING
+        id,
+        finished_at,
+        started_at,
+        completed_at,
+        duration_seconds,
+        duration_source;
       `,
       [roundId, userId]
     );
