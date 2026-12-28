@@ -775,12 +775,12 @@ export async function createGameRound({
     transactionOpen = true;
 
     const { rows: [round] } = await client.query(
-      `INSERT INTO rounds
+            `INSERT INTO rounds
          (user_id, course, layout, state, holes, par_mode,
           nine_loop, players_count, player_names,
-          player_user_ids, provider_course_id)
+          player_user_ids, provider_course_id, started_at)
        VALUES ($1, $2, $3, $4, $5, 'PUBLISHED',
-               $6, $7, $8::jsonb, $9::jsonb, $10)
+               $6, $7, $8::jsonb, $9::jsonb, $10, NOW())
        RETURNING id`,
       [
         ownerId,
