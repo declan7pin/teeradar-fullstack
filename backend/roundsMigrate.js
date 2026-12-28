@@ -52,6 +52,22 @@ export async function ensureRoundsTables() {
     CREATE INDEX IF NOT EXISTS idx_round_holes_round
       ON round_holes(round_id);
 
+          -- =====================================================
+    -- ROUND DURATION TRACKING
+    -- =====================================================
+
+    ALTER TABLE rounds
+      ADD COLUMN IF NOT EXISTS started_at TIMESTAMPTZ;
+
+    ALTER TABLE rounds
+      ADD COLUMN IF NOT EXISTS completed_at TIMESTAMPTZ;
+
+    ALTER TABLE rounds
+      ADD COLUMN IF NOT EXISTS duration_seconds INTEGER;
+
+    ALTER TABLE rounds
+      ADD COLUMN IF NOT EXISTS duration_source TEXT;
+
     -- Safe upgrades
     ALTER TABLE rounds
       ADD COLUMN IF NOT EXISTS players_count INTEGER NOT NULL DEFAULT 1;
