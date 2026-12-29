@@ -3125,6 +3125,84 @@ router.post("/:id/shots", requireAuth, async (req, res) => {
 });
 
 // -------------------------------------------------
+// MY STATS — PACE OF PLAY
+// -------------------------------------------------
+
+router.get("/stats/pace-of-play", requireAuth, async (req, res) => {
+  try {
+    const userId = Number(req.user?.id);
+
+    if (!Number.isSafeInteger(userId) || userId <= 0) {
+      return res.status(401).json({
+        ok: false,
+        error: "unauthorised"
+      });
+    }
+
+    const { rows } = await db.query(`
+      SELECT
+        r.id,
+        r.holes,
+        r.duration_seconds,
+        r.duration_source,
+        COALESCE(
+          r.completed_at,
+          r.finished_at,
+          r.created_at
+        ) AS round_date
+
+      FROM rounds r
+
+      WHERE r.linked_master_round_id IS NULL
+        AND r.holes IN (9, 18)
+        AND r.duration_seconds IS NOT NULL
+        AND r.duration_seconds >= 0
+        AND r.duration_source IN ('recorded', 'estimated')
+
+        AND (
+          r.user_id = $1
+
+          OR EXISTS (
+            SELECT 1
+            FROM round_participants p
+            WHERE p.round_id = r.id
+              AND p.user_id = $1
+          )
+
+          OR EXISTS (
+            SELECT 1
+            FROM round_game_players p
+            WHERE p.round_id = r.id
+              AND p.user_id = $1
+          )
+
+          OR EXISTS (
+            SELECT 1
+            FROM rounds linked
+            WHERE linked.linked_master_round_id = r.id
+              AND linked.user_id = $1
+          )
+        )
+
+      ORDER BY round_date DESC, r.id DESC
+    `, [userId]);
+
+    return res.json({
+      ok: true,
+      rounds: rows
+    });
+
+  } catch (err) {
+    console.error("Pace of play statistics failed:", err);
+
+    return res.status(500).json({
+      ok: false,
+      error: "pace_of_play_failed"
+    });
+  }
+});
+
+// -------------------------------------------------
 // MY STATS — TRACKED CLUB SHOTS
 // -------------------------------------------------
 router.get("/stats/club-shots", requireAuth, async (req, res) => {
