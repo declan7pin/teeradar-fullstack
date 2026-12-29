@@ -20935,8 +20935,11 @@ if (roundIdFromUrl) {
   const isOwner =
     roundModeDeleteBtn?.dataset.action === "delete";
 
-  const isFinished = Boolean(
-    currentRound?.finished_at
+  const isFinished =
+  Boolean(currentRound?.finished_at) ||
+  (
+    currentRound?.duration_source === "estimated" &&
+    Number(currentRound?.duration_seconds) > 0
   );
 
   if (removeBtn) {
@@ -21235,7 +21238,13 @@ case "exit":
   break;
 
       case "remove":
-  if (!currentRound?.finished_at) break;
+  if (
+    !currentRound?.finished_at &&
+    !(
+      currentRound?.duration_source === "estimated" &&
+      Number(currentRound?.duration_seconds) > 0
+    )
+  ) break;
 
   if (!confirm(
     "Remove this round from your account?\n\n" +
