@@ -1396,7 +1396,7 @@ setToast(
 // DELETE GAME OR REMOVE PERSONAL ROUND
 // ==========================================================
 
-async function deleteGame() {
+  async function deleteGame(personalOnly = false) {
   if (
     busy ||
     closing ||
@@ -1404,8 +1404,11 @@ async function deleteGame() {
     !sameAccount()
   ) return;
 
-  const isOwner = round.is_owner === true;
-  const isParticipant = round.is_owner === false;
+  const isOwner = round.is_owner === true && !personalOnly;
+
+const isParticipant =
+  round.is_owner === false ||
+  (round.is_owner === true && personalOnly);
   const isFinished = Boolean(round.finished_at);
   const roundId = round.round_id;
 
@@ -3505,9 +3508,13 @@ void syncTeeRadarLiveActivity();
         void exitGame();
         break;
 
-      case "delete":
-        void deleteGame();
-        break;
+      case "remove":
+  void deleteGame(true);
+  break;
+
+case "delete":
+  void deleteGame();
+  break;
 
       case "save":
   void finishGame();
