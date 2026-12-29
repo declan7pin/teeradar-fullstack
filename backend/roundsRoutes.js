@@ -6405,11 +6405,11 @@ router.delete("/:id/participation", requireAuth, async (req, res) => {
         FROM rounds r
         WHERE r.id = $1
           AND r.linked_master_round_id IS NULL
-          AND r.user_id <> $2
           AND r.finished_at IS NOT NULL
 
           AND (
-            EXISTS (
+  r.user_id = $2
+  OR EXISTS (
               SELECT 1
               FROM round_participants p
               WHERE p.round_id = r.id
