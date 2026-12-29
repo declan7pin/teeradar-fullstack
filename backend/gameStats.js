@@ -145,15 +145,18 @@ export async function getFinishedIndividualGames(
 ) {
   const id = Number(userId);
 
-  // Keep the existing test-account restriction.
+    // Allow all registered users when game formats are enabled.
+  // Retain the optional test-account restriction.
+
+  const testUserId = String(
+    process.env.GAME_ROUND_TEST_USER_ID ?? ""
+  ).trim();
 
   if (
     !Number.isSafeInteger(id) ||
     id <= 0 ||
     process.env.GAME_FORMATS_ENABLED !== "true" ||
-    id !== Number(
-      process.env.GAME_ROUND_TEST_USER_ID
-    )
+    (testUserId && id !== Number(testUserId))
   ) return [];
 
   const { rows } = await db.query(
@@ -214,8 +217,7 @@ export async function getFinishedIndividualGames(
        ON p.round_id = r.id
        AND p.user_id = $1
 
-     WHERE r.user_id = $1
-       AND r.finished_at IS NOT NULL
+          WHERE r.finished_at IS NOT NULL
        AND r.linked_master_round_id IS NULL
 
        AND g.game_format IN (
