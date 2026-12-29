@@ -6346,207 +6346,103 @@ const hasPutts =
 
 
 // -------------------------------------------------
-// Remove a shared round from MY account only
-//
-// Participant only:
-// - does NOT delete the master round
-// - does NOT delete hole scores
-// - does NOT affect other players
-// - removes this round from My Rounds
-// - removes it from Friends activity/stats
-// - removes it from this user's handicap history
+// PERSONAL SHARED ROUND REMOVAL
+// Supports Stroke Play and alternative game formats.
+// Preserves the master round and all scoring records.
 // -------------------------------------------------
 router.delete("/:id/participation", requireAuth, async (req, res) => {
   try {
     const userId = Number(req.user?.id);
     const roundId = Number(req.params.id);
 
-    if (
-      !Number.isFinite(userId) ||
-      userId <= 0
-    ) {
+    if (!Number.isSafeInteger(userId) || userId <= 0) {
       return res.status(401).json({
         ok: false,
-        error: "unauthorised",
+        error: "unauthorised"
       });
     }
 
-    if (
-      !Number.isFinite(roundId) ||
-      roundId <= 0
-    ) {
+    if (!Number.isSafeInteger(roundId) || roundId <= 0) {
       return res.status(400).json({
         ok: false,
-        error: "invalid round id",
+        error: "invalid_round_id"
       });
     }
 
     await ensureRoundParticipantsTable();
     await ensureSharedRoundColumns();
 
-    // ---------------------------------------------
-    // Load the master round.
-    // ---------------------------------------------
-    const roundRes = await db.query(
-      `
-      SELECT
-        id,
-        user_id,
-        player_user_ids
-      FROM rounds
-WHERE id = $1
-  AND linked_master_round_id IS NULL
-  AND ${legacyRoundOnly("rounds.id")}
-LIMIT 1;
-      `,
-      [roundId]
-    );
+    const { rows } = await db.query(`
+      WITH eligible_round AS (
+        SELECT r.id
+        FROM rounds r
+        WHERE r.id = $1
+          AND r.linked_master_round_id IS NULL
+          AND r.user_id <> $2
+          AND r.finished_at IS NOT NULL
 
-    if (!roundRes.rows.length) {
+          AND (
+            EXISTS (
+              SELECT 1
+              FROM round_participants p
+              WHERE p.round_id = r.id
+                AND p.user_id = $2
+            )
+
+            OR EXISTS (
+              SELECT 1
+              FROM round_game_players p
+              WHERE p.round_id = r.id
+                AND p.user_id = $2
+            )
+
+            OR EXISTS (
+              SELECT 1
+              FROM rounds linked
+              WHERE linked.linked_master_round_id = r.id
+                AND linked.user_id = $2
+            )
+          )
+      ),
+
+      saved_exclusion AS (
+        INSERT INTO round_user_exclusions (
+          round_id,
+          user_id
+        )
+        SELECT id, $2
+        FROM eligible_round
+        ON CONFLICT (round_id, user_id)
+        DO NOTHING
+        RETURNING round_id
+      )
+
+      SELECT id
+      FROM eligible_round
+    `, [roundId, userId]);
+
+    if (!rows.length) {
       return res.status(404).json({
         ok: false,
-        error: "round not found",
+        error: "completed_shared_round_not_found"
       });
-    }
-
-    const round = roundRes.rows[0];
-
-    // ---------------------------------------------
-    // Owner must use normal Delete Round.
-    // This route is only for Player 2 / 3 / 4.
-    // ---------------------------------------------
-    if (Number(round.user_id) === userId) {
-      return res.status(400).json({
-        ok: false,
-        error: "owner_cannot_remove_participation",
-      });
-    }
-
-    // ---------------------------------------------
-    // Find this user's player slot.
-    // ---------------------------------------------
-    const participantRes = await db.query(
-      `
-      SELECT player_number
-      FROM round_participants
-      WHERE round_id = $1
-        AND user_id = $2
-      LIMIT 1;
-      `,
-      [roundId, userId]
-    );
-
-    if (!participantRes.rows.length) {
-      return res.status(404).json({
-        ok: false,
-        error: "participation_not_found",
-      });
-    }
-
-    const playerNumber =
-      Number(participantRes.rows[0].player_number);
-
-    await db.query("BEGIN");
-
-    try {
-      // -------------------------------------------
-      // Remove their participant relationship.
-      // -------------------------------------------
-      await db.query(
-        `
-        DELETE FROM round_participants
-        WHERE round_id = $1
-          AND user_id = $2;
-        `,
-        [roundId, userId]
-      );
-
-      // -------------------------------------------
-      // Also clear their TeeRadar user ID from the
-      // master round's player_user_ids slot.
-      //
-      // IMPORTANT:
-      // We do NOT remove the player slot itself.
-      // Their historical score remains on the
-      // master scorecard for the other players.
-      // -------------------------------------------
-      let playerUserIds = [];
-
-      if (Array.isArray(round.player_user_ids)) {
-        playerUserIds = [...round.player_user_ids];
-      } else {
-        try {
-          playerUserIds =
-            JSON.parse(round.player_user_ids || "[]");
-
-          if (!Array.isArray(playerUserIds)) {
-            playerUserIds = [];
-          }
-        } catch (_) {
-          playerUserIds = [];
-        }
-      }
-
-      const slotIndex = playerNumber - 1;
-
-      if (
-        slotIndex >= 0 &&
-        slotIndex < playerUserIds.length
-      ) {
-        playerUserIds[slotIndex] = null;
-
-        await db.query(
-          `
-          UPDATE rounds
-          SET player_user_ids = $2::jsonb
-          WHERE id = $1;
-          `,
-          [
-            roundId,
-            JSON.stringify(playerUserIds),
-          ]
-        );
-      }
-
-      await db.query("COMMIT");
-    } catch (txErr) {
-      await db.query("ROLLBACK");
-      throw txErr;
-    }
-
-    // ---------------------------------------------
-    // Recalculate THIS user's handicap now that
-    // the round no longer belongs to their history.
-    // ---------------------------------------------
-    let handicap = null;
-
-    try {
-      handicap =
-        await recalculateTeeRadarHandicap(userId);
-    } catch (hErr) {
-      console.warn(
-        "TeeRadar handicap recalculation after participation removal failed:",
-        hErr?.message || hErr
-      );
     }
 
     return res.json({
       ok: true,
       removed: true,
-      round_id: roundId,
-      player_number: playerNumber,
-      handicap,
+      round_id: roundId
     });
+
   } catch (err) {
     console.error(
-      "DELETE /api/rounds/:id/participation error:",
+      "Personal round removal failed:",
       err
     );
 
     return res.status(500).json({
       ok: false,
-      error: "internal error",
-      detail: err?.message,
+      error: "round_removal_failed"
     });
   }
 });
