@@ -6455,11 +6455,23 @@ router.delete("/:id/participation", requireAuth, async (req, res) => {
       });
     }
 
-    return res.json({
-      ok: true,
-      removed: true,
-      round_id: roundId
-    });
+    let handicap = null;
+
+try {
+  handicap = await recalculateTeeRadarHandicap(userId);
+} catch (hErr) {
+  console.warn(
+    "Handicap recalculation after personal round removal failed:",
+    hErr?.message || hErr
+  );
+}
+
+return res.json({
+  ok: true,
+  removed: true,
+  round_id: roundId,
+  handicap
+});
 
   } catch (err) {
     console.error(
