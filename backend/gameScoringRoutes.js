@@ -1250,8 +1250,7 @@ function gameRoundCardScore(game, summary, viewer) {
       return "Open";
   }
 }
-
-// Only the owner's independently stored game rounds.
+// List owned rounds and completed shared game rounds.
 
 router.get("/rounds", async (req, res) => {
   try {
@@ -1310,7 +1309,20 @@ router.get("/rounds", async (req, res) => {
        JOIN round_games g
          ON g.round_id = r.id
 
-       WHERE r.user_id = $1
+              WHERE (
+         r.user_id = $1
+
+         OR (
+           r.finished_at IS NOT NULL
+
+           AND EXISTS (
+             SELECT 1
+             FROM round_game_players rp
+             WHERE rp.round_id = r.id
+               AND rp.user_id = $1
+           )
+         )
+       )
          AND r.linked_master_round_id IS NULL
          AND g.game_format <> 'stroke_play'
 
@@ -1687,7 +1699,8 @@ router.get("/rounds/:roundId", async (req, res) => {
 
     const { rows } = await db.query(
       `SELECT
-         r.id AS round_id,
+        r.id AS round_id,
+         (r.user_id = $2) AS is_owner,
          r.course, r.layout, r.state,
          r.holes AS holes_count, r.nine_loop,
          r.players_count, r.player_names,
@@ -1712,10 +1725,23 @@ router.get("/rounds/:roundId", async (req, res) => {
          ) AS holes
        FROM rounds r
        JOIN round_games g ON g.round_id = r.id
-       WHERE r.id = $1
-         AND r.user_id = $2
+              WHERE r.id = $1
+         AND (
+           r.user_id = $2
+
+           OR (
+             r.finished_at IS NOT NULL
+
+             AND EXISTS (
+               SELECT 1
+               FROM round_game_players rp
+               WHERE rp.round_id = r.id
+                 AND rp.user_id = $2
+             )
+           )
+         )
          AND r.linked_master_round_id IS NULL
-         AND g.game_format <> 'stroke_play'`,
+         AND g.game_format <> 'stroke_play'
       [
         Number(req.params.roundId),
         Number(req.user.id)
