@@ -3256,7 +3256,30 @@ void syncTeeRadarLiveActivity();
 }
 
   function mountRound() {
-    stopLiveScoreSync();
+  stopLiveScoreSync();
+
+  // Configure menu permissions for this game round.
+
+  const removeBtn = $("playModeRemoveRoundBtn");
+  const deleteBtn = $("playModeDeleteRoundBtn");
+
+  const isOwner = round.is_owner === true;
+  const isFinished = Boolean(round.finished_at);
+
+  if (removeBtn) {
+    removeBtn.style.display =
+      isFinished ? "" : "none";
+  }
+
+  if (deleteBtn) {
+    deleteBtn.style.display =
+      isOwner ? "" : "none";
+
+    deleteBtn.textContent =
+      round.players.length > 1
+        ? "Delete for Everyone"
+        : "Delete round";
+  }
 
     root.classList.add("tr-game-round");
 
