@@ -20040,43 +20040,47 @@ if (roundModeExitBtn) {
 
 
 /*
- * Shared participant only:
- * remove the round from their account without
- * deleting the master scorecard.
+ * Personal round removal:
+ * Available to the owner and registered participants.
+ * Preserves the master scorecard and other players' statistics.
  */
-async function removeRoundFromMyRounds(){
-  if (!currentRoundId) return;
+async function removeRoundFromMyRounds() {
+  if (!currentRoundId || !isLoggedIn()) return;
 
-  if (!isLoggedIn()) {
-    return;
-  }
+  const roundId = currentRoundId;
 
-  await api(
-  `/api/rounds/${encodeURIComponent(currentRoundId)}/participation`,
-  {
-    method: "DELETE"
+  const data = await api(
+    `/api/rounds/${encodeURIComponent(roundId)}/participation`,
+    {
+      method: "DELETE",
+      cache: "no-store"
+    }
+  );
+
+  if (!data?.ok || data.removed !== true) {
+    throw new Error(
+      "Round could not be removed from your account."
+    );
   }
-);
 
   try {
     localStorage.removeItem(
-      roundNamesKey(currentRoundId)
+      roundNamesKey(roundId)
     );
   } catch {}
-
-  setToast(
-    rightToast,
-    "Round removed from My Rounds.",
-    true
-  );
 
   currentRoundId = null;
   currentRound = null;
 
   await renderScorecard(null);
   await safeFetchRounds();
-}
 
+  setToast(
+    leftToast,
+    "Round removed from My Rounds.",
+    true
+  );
+}
 
 // -----------------------------
 // Safe wrappers
