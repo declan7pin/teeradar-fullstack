@@ -1392,29 +1392,73 @@ setToast(
     unlock();
   }
 }
+// ==========================================================
+// DELETE GAME OR REMOVE PERSONAL ROUND
+// ==========================================================
 
-  // ==========================================================
-  // DELETE GAME
-  // ==========================================================
+async function deleteGame() {
+  if (
+    busy ||
+    closing ||
+    !round ||
+    !sameAccount()
+  ) return;
 
-    async function deleteGame() {
-    if (
-      busy ||
-      !round ||
-      !confirm("Delete this game and all its scores?")
-    ) return;
+  const isOwner = round.is_owner === true;
+  const isParticipant = round.is_owner === false;
+  const isFinished = Boolean(round.finished_at);
+  const roundId = round.round_id;
 
-    busy = true;
+  // Never assume ownership if the server has not confirmed it.
 
-    const unlock = lockCard();
+  if (!isOwner && !isParticipant) {
+    alert(
+      "Unable to confirm round ownership. " +
+      "Please reopen the scorecard and try again."
+    );
+    return;
+  }
 
-    try {
+  // Other players can only remove completed rounds
+  // from their own account.
+
+  if (isParticipant && !isFinished) {
+    alert(
+      "This round must be completed before you can " +
+      "remove it from your account."
+    );
+    return;
+  }
+
+  const message = isOwner
+    ? "Delete this game and all its scores?\n\n" +
+      "This will permanently remove the round for all players."
+
+    : "Remove this round from your account?\n\n" +
+      "This round will be removed from your round history, " +
+      "personal statistics, handicap calculations and " +
+      "playing time statistics.\n\n" +
+      "Other players' scorecards and statistics " +
+      "will not be affected.";
+
+  if (!confirm(message)) return;
+
+  busy = true;
+
+  const unlock = lockCard();
+
+  try {
+
+    if (isOwner) {
+
+      // MASTER PLAYER — DELETE ENTIRE ROUND
+
       const data = await request(
-        "/" + round.round_id,
+        "/" + roundId,
         "DELETE"
       );
 
-            if (!data?.ok || data.deleted !== 1) {
+      if (!data?.ok || data.deleted !== 1) {
         throw new Error("Game was not deleted.");
       }
 
@@ -1430,18 +1474,51 @@ setToast(
         }
       }
 
-      await exitGame(true);
+    } else {
 
-      setToast(leftToast, "Game deleted.", true);
+      // REGISTERED PARTICIPANT — PERSONAL REMOVAL ONLY
 
-    } catch (err) {
-      alert(err.message);
+      const data = await api(
+        "/api/rounds/" + roundId + "/participation",
+        {
+          method: "DELETE",
+          cache: "no-store"
+        }
+      );
 
-    } finally {
-      busy = false;
-      unlock();
+      if (!data?.ok || data.removed !== true) {
+        throw new Error(
+          "Round was not removed from your account."
+        );
+      }
     }
+
+    // Remove the round from the current user's local list.
+
+    gameRows = gameRows.filter(
+      r => String(r.round_id) !== String(roundId)
+    );
+
+    await exitGame(true);
+
+    renderLists();
+
+    setToast(
+      leftToast,
+      isOwner
+        ? "Game deleted."
+        : "Round removed from your account.",
+      true
+    );
+
+  } catch (err) {
+    alert(err.message);
+
+  } finally {
+    busy = false;
+    unlock();
   }
+}
 
   // ==========================================================
   // EXISTING FULL-SCREEN GPS INTEGRATION
