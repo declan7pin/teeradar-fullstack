@@ -978,6 +978,41 @@ body.stats-loading #statsContent{
       </div>
         </div>
 
+    <div class="card" style="margin-top:12px;">
+  <h2>Pace of Play</h2>
+  <div class="mini">All-time round durations</div>
+
+  <div class="kpis" style="margin-top:12px;">
+
+    <div class="kpi">
+      <div class="mini">Average 9 holes</div>
+      <div id="paceAvg9" style="font-size:24px;font-weight:900;">—</div>
+    </div>
+
+    <div class="kpi">
+      <div class="mini">Average 18 holes</div>
+      <div id="paceAvg18" style="font-size:24px;font-weight:900;">—</div>
+    </div>
+
+    <div class="kpi">
+      <div class="mini">Total playing time</div>
+      <div id="paceTotal" style="font-size:24px;font-weight:900;">—</div>
+    </div>
+
+    <div class="kpi">
+      <div class="mini">Last round duration</div>
+      <div id="paceLast" style="font-size:24px;font-weight:900;">—</div>
+    </div>
+
+  </div>
+
+  <div id="paceDurationNote"
+       class="mini"
+       style="margin-top:12px;">
+    Loading round durations...
+  </div>
+</div>
+
   </div> <!-- /roundStatsSection -->
 
     <div
@@ -3047,6 +3082,113 @@ history.querySelectorAll("[data-classify-shot-id]").forEach(button => {
 });
 
 }
+
+  // =========================================
+// MY STATS — PACE OF PLAY
+// =========================================
+
+function formatPaceDuration(seconds) {
+  if (seconds == null) return "—";
+
+  const value = Number(seconds);
+
+  if (!Number.isFinite(value) || value < 0) {
+    return "—";
+  }
+
+  const minutes = Math.round(value / 60);
+  const hours = Math.floor(minutes / 60);
+  const remainingMinutes = minutes % 60;
+
+  if (hours === 0) {
+    return `${remainingMinutes}m`;
+  }
+
+  return `${hours}h ${String(remainingMinutes).padStart(2, "0")}m`;
+}
+
+async function loadPaceOfPlay() {
+  const note = document.getElementById("paceDurationNote");
+
+  const fields = [
+    "paceAvg9",
+    "paceAvg18",
+    "paceTotal",
+    "paceLast"
+  ];
+
+  try {
+    const data = await api("/api/rounds/stats/pace-of-play", {
+      method: "GET"
+    });
+
+    if (!data?.ok) {
+      throw new Error("Unable to load round durations");
+    }
+
+    const rounds = (Array.isArray(data.rounds)
+      ? data.rounds
+      : []
+    ).filter(round =>
+      [9, 18].includes(Number(round.holes)) &&
+      round.duration_seconds != null &&
+      Number.isFinite(Number(round.duration_seconds)) &&
+      Number(round.duration_seconds) >= 0
+    );
+
+    const nine = rounds.filter(
+      round => Number(round.holes) === 9
+    );
+
+    const eighteen = rounds.filter(
+      round => Number(round.holes) === 18
+    );
+
+    const sum = list => list.reduce(
+      (total, round) =>
+        total + Number(round.duration_seconds),
+      0
+    );
+
+    const average = list =>
+      list.length ? sum(list) / list.length : null;
+
+    document.getElementById("paceAvg9").textContent =
+      formatPaceDuration(average(nine));
+
+    document.getElementById("paceAvg18").textContent =
+      formatPaceDuration(average(eighteen));
+
+    document.getElementById("paceTotal").textContent =
+      formatPaceDuration(sum(rounds));
+
+    document.getElementById("paceLast").textContent =
+      formatPaceDuration(rounds[0]?.duration_seconds);
+
+    const estimated = rounds.filter(
+      round => round.duration_source === "estimated"
+    ).length;
+
+    const recorded = rounds.filter(
+      round => round.duration_source === "recorded"
+    ).length;
+
+    note.textContent = rounds.length
+      ? `${recorded} recorded rounds · ${estimated} estimated rounds. Historical durations are estimated.`
+      : "Complete a round to start tracking your pace of play.";
+
+  } catch (error) {
+    console.error("Pace of play failed:", error);
+
+    fields.forEach(id => {
+      document.getElementById(id).textContent = "—";
+    });
+
+    note.textContent =
+      "Unable to load playing times. Please try refreshing.";
+  }
+}
+  
 async function loadTrackedClubStats() {
   const body = document.getElementById("trackedClubsBody");
 
@@ -3454,12 +3596,14 @@ document.getElementById("clearCustomRangeBtn").addEventListener("click", () => {
     document.getElementById("refreshBtn").addEventListener("click", async () => {
   await refresh();
   await loadTrackedClubStats();
+  await loadPaceOfPlay();
 });
-  
-    /* Load round statistics and tracked club statistics */
+
+/* Load all My Stats sections */
 (async function initialiseMyStats() {
   await refresh();
   await loadTrackedClubStats();
+  await loadPaceOfPlay();
 })();
   
   </script>
