@@ -220,6 +220,13 @@ export async function getFinishedIndividualGames(
           WHERE r.finished_at IS NOT NULL
        AND r.linked_master_round_id IS NULL
 
+         AND NOT EXISTS (
+    SELECT 1
+    FROM round_user_exclusions e
+    WHERE e.round_id = r.id
+      AND e.user_id = $1
+  )
+
        AND g.game_format IN (
          'stableford',
          'net_stroke_play',
