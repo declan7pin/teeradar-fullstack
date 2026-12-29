@@ -1741,7 +1741,7 @@ router.get("/rounds/:roundId", async (req, res) => {
            )
          )
          AND r.linked_master_round_id IS NULL
-         AND g.game_format <> 'stroke_play'
+         AND g.game_format <> 'stroke_play'`,
       [
         Number(req.params.roundId),
         Number(req.user.id)
