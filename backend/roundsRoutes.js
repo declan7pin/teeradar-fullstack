@@ -748,7 +748,9 @@ async function getRoundWithHoles(roundId) {
    shared_upcoming_round_id,
    linked_master_round_id,
 linked_player_number,
-finished_at
+finished_at,
+duration_seconds,
+duration_source
     FROM rounds
 WHERE id = $1
   AND ${legacyRoundOnly("rounds.id")}
