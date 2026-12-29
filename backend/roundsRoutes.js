@@ -1257,6 +1257,13 @@ async function recalculateTeeRadarHandicap(userId) {
   r.linked_master_round_id
     IS NULL
 
+  AND NOT EXISTS (
+    SELECT 1
+    FROM round_user_exclusions e
+    WHERE e.round_id = r.id
+      AND e.user_id = $1
+  )
+
   AND ${legacyRoundOnly("r.id")}
 
   AND (
@@ -3154,7 +3161,14 @@ router.get("/stats/pace-of-play", requireAuth, async (req, res) => {
       FROM rounds r
 
       WHERE r.linked_master_round_id IS NULL
-        AND r.holes IN (9, 18)
+  AND r.holes IN (9, 18)
+
+  AND NOT EXISTS (
+    SELECT 1
+    FROM round_user_exclusions e
+    WHERE e.round_id = r.id
+      AND e.user_id = $1
+  )
         AND r.duration_seconds IS NOT NULL
         AND r.duration_seconds >= 0
         AND r.duration_source IN ('recorded', 'estimated')
@@ -3247,6 +3261,13 @@ router.get("/stats/club-shots", requireAuth, async (req, res) => {
         AND g.user_id = s.user_id
         AND g.hole_number = s.hole_number
       WHERE s.user_id = $1
+
+AND NOT EXISTS (
+  SELECT 1
+  FROM round_user_exclusions e
+  WHERE e.round_id = s.round_id
+    AND e.user_id = $1
+)
   AND ${legacyRoundOnly("s.round_id")}
 ORDER BY s.created_at, s.id
     `, [userId]);
@@ -3842,7 +3863,6 @@ router.get("/", requireAuth, async (req, res) => {
     await ensureSharedRoundColumns();
     await ensureRoundParticipantsTable();
 
-   
     let freshHandicap =
       null;
 
@@ -3891,7 +3911,6 @@ router.get("/", requireAuth, async (req, res) => {
             END
           ) AS player_number,
 
-      
           COALESCE(
             (
               SELECT COUNT(*)::int
@@ -4005,15 +4024,23 @@ router.get("/", requireAuth, async (req, res) => {
           AND rp.user_id = $1
 
         WHERE
-  r.linked_master_round_id
-    IS NULL
+          r.linked_master_round_id IS NULL
 
-  AND ${legacyRoundOnly("r.id")}
+          AND ${legacyRoundOnly("r.id")}
 
-  AND (
-    r.user_id = $1
-    OR rp.user_id = $1
-  )
+          AND (
+            r.user_id = $1
+            OR rp.user_id = $1
+          )
+
+          -- Exclude rounds personally removed by this user.
+          -- The master round and other players remain unaffected.
+          AND NOT EXISTS (
+            SELECT 1
+            FROM round_user_exclusions e
+            WHERE e.round_id = r.id
+              AND e.user_id = $1
+          )
 
         ORDER BY
           r.created_at DESC
@@ -4033,14 +4060,14 @@ router.get("/", requireAuth, async (req, res) => {
     // player has completed EVERY hole.
     // -------------------------------------------------
     const rounds =
-  allRounds.filter(
-    (round) =>
-      Boolean(round.finished_at) ||
-      round.is_complete === true ||
-      String(
-        round.is_complete
-      ).toLowerCase() === "true"
-  );
+      allRounds.filter(
+        (round) =>
+          Boolean(round.finished_at) ||
+          round.is_complete === true ||
+          String(
+            round.is_complete
+          ).toLowerCase() === "true"
+      );
 
     // -------------------------------------------------
     // ROUND IN PROGRESS
@@ -4049,16 +4076,16 @@ router.get("/", requireAuth, async (req, res) => {
     // master scorecard remains here for everybody.
     // -------------------------------------------------
     const activeRounds =
-  allRounds.filter(
-    (round) =>
-      !round.finished_at &&
-      !(
-        round.is_complete === true ||
-        String(
-          round.is_complete
-        ).toLowerCase() === "true"
-      )
-  );
+      allRounds.filter(
+        (round) =>
+          !round.finished_at &&
+          !(
+            round.is_complete === true ||
+            String(
+              round.is_complete
+            ).toLowerCase() === "true"
+          )
+      );
 
     console.log(
       "🏌️ GET /api/rounds",
