@@ -65,8 +65,28 @@ export async function ensureRoundsTables() {
     ALTER TABLE rounds
       ADD COLUMN IF NOT EXISTS duration_seconds INTEGER;
 
-    ALTER TABLE rounds
+        ALTER TABLE rounds
       ADD COLUMN IF NOT EXISTS duration_source TEXT;
+
+    -- =====================================================
+    -- PERSONAL ROUND EXCLUSIONS
+    -- Preserve master rounds and other players' scores
+    -- =====================================================
+
+    CREATE TABLE IF NOT EXISTS round_user_exclusions (
+      round_id INTEGER NOT NULL
+        REFERENCES rounds(id) ON DELETE CASCADE,
+
+      user_id INTEGER NOT NULL
+        REFERENCES users(id) ON DELETE CASCADE,
+
+      excluded_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+
+      PRIMARY KEY (round_id, user_id)
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_round_user_exclusions_user
+      ON round_user_exclusions(user_id);
 
     -- Safe upgrades
     ALTER TABLE rounds
@@ -197,6 +217,7 @@ export async function ensureRoundsTables() {
   await db.query(sql);
 
   console.log("✅ Rounds tables ready (rounds, round_holes)");
+    console.log("✅ Personal round exclusions table ready");
 
   console.log(
     "✅ Game format tables ready (round_games, round_game_players, round_game_holes)"
