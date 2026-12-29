@@ -4303,16 +4303,23 @@ html.round-mode #gpsDistanceCard .gpsDistanceMiddle {
 
     async function api(path, options = {}) {
 
-      if (
-        window.TeeRadarGameScorecard?.isOpen?.() &&
-        String(path).startsWith("/api/rounds/" + currentRoundId)
-      ) {
-        const legacyPath = String(path).split(/[/?]/);
+  // Personal removal is supported by both scoring systems.
+  const isPersonalRemoval =
+    String(options.method || "GET").toUpperCase() === "DELETE" &&
+    String(path) ===
+      "/api/rounds/" + currentRoundId + "/participation";
 
-        if (legacyPath[3] === String(currentRoundId)) {
-          throw new Error("Use game scoring for this round.");
-        }
-      }
+  if (
+    !isPersonalRemoval &&
+    window.TeeRadarGameScorecard?.isOpen?.() &&
+    String(path).startsWith("/api/rounds/" + currentRoundId)
+  ) {
+    const legacyPath = String(path).split(/[/?]/);
+
+    if (legacyPath[3] === String(currentRoundId)) {
+      throw new Error("Use game scoring for this round.");
+    }
+  }
 
       const token = getToken();
       const headers = Object.assign({}, options.headers || {});
