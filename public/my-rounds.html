@@ -20920,6 +20920,41 @@ if (roundIdFromUrl) {
 
   const shouldOpen = !forceClose && panel.hidden;
 
+      if (
+  shouldOpen &&
+  !window.TeeRadarGameScorecard?.isOpen?.()
+) {
+  const removeBtn = document.getElementById(
+    "playModeRemoveRoundBtn"
+  );
+
+  const deleteBtn = document.getElementById(
+    "playModeDeleteRoundBtn"
+  );
+
+  const isOwner =
+    roundModeDeleteBtn?.dataset.action === "delete";
+
+  const isFinished = Boolean(
+    currentRound?.finished_at
+  );
+
+  if (removeBtn) {
+    removeBtn.style.display =
+      isFinished ? "" : "none";
+  }
+
+  if (deleteBtn) {
+    deleteBtn.style.display =
+      isOwner ? "" : "none";
+
+    deleteBtn.textContent =
+      Number(currentRound?.players_count) > 1
+        ? "Delete for Everyone"
+        : "Delete round";
+  }
+}
+
   panel.hidden = !shouldOpen;
   btn.setAttribute("aria-expanded", String(shouldOpen));
 }
@@ -21197,6 +21232,29 @@ function playModeMenuAction(action) {
 case "exit":
   scorePanel?.classList.remove("playScoreOpen");
   clickExisting("roundModeExitBtn");
+  break;
+
+      case "remove":
+  if (!currentRound?.finished_at) break;
+
+  if (!confirm(
+    "Remove this round from your account?\n\n" +
+    "This will remove the round from your history, " +
+    "personal statistics, handicap and playing time.\n\n" +
+    "Other players will not be affected."
+  )) break;
+
+  void (async () => {
+    try {
+      await removeRoundFromMyRounds();
+      await exitRoundMode();
+    } catch (err) {
+      alert(
+        err?.message || "Round removal failed."
+      );
+    }
+  })();
+
   break;
 
     case "delete":
