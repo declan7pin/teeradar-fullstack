@@ -1467,7 +1467,7 @@ router.get("/rounds/stats", async (req, res) => {
       [userId]
     );
 
-    // Completed independent game rounds.
+    // Completed game rounds for the registered participant.
 
     const { rows: gameRounds } = await db.query(
       `
@@ -1512,7 +1512,12 @@ router.get("/rounds/stats", async (req, res) => {
       JOIN round_games g
         ON g.round_id = r.id
 
-      WHERE r.user_id = $1
+            WHERE EXISTS (
+        SELECT 1
+        FROM round_game_players rp
+        WHERE rp.round_id = r.id
+          AND rp.user_id = $1
+      )
 
         AND r.linked_master_round_id IS NULL
         AND r.finished_at IS NOT NULL
