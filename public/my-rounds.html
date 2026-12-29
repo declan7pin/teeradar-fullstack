@@ -3607,9 +3607,22 @@ html.round-mode #gpsDistanceCard .gpsDistanceMiddle {
   Exit round
 </button>
 
-    <button type="button" onclick="playModeMenuAction('delete')">
-      Delete round
-    </button>
+    <button
+  id="playModeRemoveRoundBtn"
+  type="button"
+  style="display:none;"
+  onclick="playModeMenuAction('remove')"
+>
+  Remove from My Rounds
+</button>
+
+<button
+  id="playModeDeleteRoundBtn"
+  type="button"
+  onclick="playModeMenuAction('delete')"
+>
+  Delete round
+</button>
   </div>
 </div>
 
