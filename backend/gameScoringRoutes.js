@@ -1324,7 +1324,14 @@ router.get("/rounds", async (req, res) => {
          )
        )
          AND r.linked_master_round_id IS NULL
-         AND g.game_format <> 'stroke_play'
+AND g.game_format <> 'stroke_play'
+
+AND NOT EXISTS (
+  SELECT 1
+  FROM round_user_exclusions e
+  WHERE e.round_id = r.id
+    AND e.user_id = $1
+)
 
        ORDER BY
          r.created_at DESC NULLS LAST,
@@ -1417,6 +1424,13 @@ router.get("/rounds/stats", async (req, res) => {
       FROM rounds r
 
       WHERE r.linked_master_round_id IS NULL
+
+AND NOT EXISTS (
+  SELECT 1
+  FROM round_user_exclusions e
+  WHERE e.round_id = r.id
+    AND e.user_id = $1
+)
 
         AND NOT EXISTS (
           SELECT 1
@@ -1532,8 +1546,15 @@ router.get("/rounds/stats", async (req, res) => {
       )
 
         AND r.linked_master_round_id IS NULL
-        AND r.finished_at IS NOT NULL
-        AND g.game_format <> 'stroke_play'
+AND r.finished_at IS NOT NULL
+AND g.game_format <> 'stroke_play'
+
+AND NOT EXISTS (
+  SELECT 1
+  FROM round_user_exclusions e
+  WHERE e.round_id = r.id
+    AND e.user_id = $1
+)
 
       ORDER BY r.created_at DESC, r.id DESC
       `,
