@@ -553,7 +553,9 @@ router.get("/courses/directory", async (req, res) => {
 
       if (loaded) {
         try {
-          eligible = getEligibleRoundLayouts(course);
+          eligible = getEligibleRoundLayouts(course, {
+  includeStrokeOnly: true
+});
         } catch (err) {
           console.warn(
             "COURSE VALIDATION FAILED:",
@@ -590,10 +592,8 @@ router.get("/courses/directory", async (req, res) => {
           ...layout,
 
           status: !loaded
-            ? "needs_import"
-            : tees.length
-              ? "ready"
-              : "unavailable",
+  ? "needs_import"
+  : validated?.status || "unavailable",
 
           tees
         };
@@ -623,7 +623,11 @@ router.get("/courses/directory", async (req, res) => {
   ? "needs_import"
   : layouts.some(layout => layout.status === "ready")
     ? "ready"
-    : "unavailable",
+    : layouts.some(layout =>
+        layout.status === "stroke_play_only"
+      )
+      ? "stroke_play_only"
+      : "unavailable",
 
         has_gps: course.has_gps === true,
 
@@ -784,7 +788,9 @@ router.post("/courses/:courseId/import", async (req, res) => {
 
     // Validate pars, indexes, tees and ratings.
 
-    const layouts = getEligibleRoundLayouts(course);
+   const layouts = getEligibleRoundLayouts(course, {
+  includeStrokeOnly: true
+});
 
     return res.json({
       ok: true,
@@ -799,9 +805,13 @@ router.post("/courses/:courseId/import", async (req, res) => {
 
         course_data_loaded: true,
 
-        status: layouts.length
-          ? "ready"
-          : "unavailable",
+        status: layouts.some(layout => layout.status === "ready")
+  ? "ready"
+  : layouts.some(layout =>
+      layout.status === "stroke_play_only"
+    )
+    ? "stroke_play_only"
+    : "unavailable",
 
         has_gps: course.has_gps === true,
 
@@ -1047,6 +1057,22 @@ if (
   }
 }
 
+    // Courses without valid ratings support Stroke Play only.
+
+if (
+  format !== "stroke_play" &&
+  courseSnapshot &&
+  courseSnapshot.rating_available !== true
+) {
+  return res.status(400).json({
+    ok: false,
+    error: "stroke_play_only",
+    message:
+      "Course rating or slope is unavailable. " +
+      "Only Stroke Play is supported."
+  });
+}
+
 const resolvedPlayers = [];
 
 const registeredUserIds = new Set();
@@ -1266,6 +1292,18 @@ if (gameCourse) {
 
     playerCourseSnapshot =
       playerCourseSnapshots.get(snapshotKey);
+    if (
+  format !== "stroke_play" &&
+  playerCourseSnapshot?.rating_available !== true
+) {
+  return res.status(400).json({
+    ok: false,
+    error: "stroke_play_only",
+    player_number: playerNumber,
+    message:
+      "The selected player tee does not have valid ratings."
+  });
+}
 
   } catch (err) {
     return res.status(400).json({
@@ -1522,7 +1560,7 @@ handicap_source: handicapSource,
       formatHandicapSetupComplete &&
       (
         format === "stroke_play" ||
-        courseSnapshot !== null
+courseSnapshot?.rating_available === true
       );
 
     // ========================================================
