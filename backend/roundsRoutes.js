@@ -1125,6 +1125,13 @@ function handicapDiffFromRound(row) {
     );
   }
 
+  // Never estimate a handicap differential for a
+// validated course without usable ratings.
+
+if (row.validated_stroke_round === true) {
+  return null;
+}
+
   // ---------------------------------------------
   // Fallback when rating/slope isn't available
   // ---------------------------------------------
@@ -1220,10 +1227,22 @@ async function recalculateTeeRadarHandicap(userId) {
         END
       )::int AS holes_entered,
 
-      sc.course_rating,
-      sc.slope_rating
+      CASE
+  WHEN r.stroke_course_snapshot IS NOT NULL
+  THEN (r.stroke_course_snapshot->>'course_rating')::numeric
+  ELSE sc.course_rating
+END AS course_rating,
 
-    FROM rounds r
+CASE
+  WHEN r.stroke_course_snapshot IS NOT NULL
+  THEN (r.stroke_course_snapshot->>'slope_rating')::numeric
+  ELSE sc.slope_rating
+END AS slope_rating,
+
+(r.stroke_course_snapshot IS NOT NULL)
+  AS validated_stroke_round
+
+FROM rounds r
 
     JOIN LATERAL (
       SELECT
@@ -1253,8 +1272,9 @@ async function recalculateTeeRadarHandicap(userId) {
       ON rh.round_id = r.id
 
     LEFT JOIN scorecard_courses sc
-      ON LOWER(sc.name) =
-        LOWER(r.course)
+  ON r.stroke_course_snapshot IS NULL
+  AND LOWER(sc.name) =
+    LOWER(r.course)
 
       AND sc.state =
         r.state
@@ -1274,6 +1294,10 @@ async function recalculateTeeRadarHandicap(userId) {
   )
 
   AND ${legacyRoundOnly("r.id")}
+  AND (
+  r.stroke_course_snapshot IS NULL
+  OR r.stroke_course_snapshot->>'rating_available' = 'true'
+)
 
   AND (
     r.user_id = $1
@@ -2531,7 +2555,11 @@ const holesNum = Number(holes);
   ? strokeCourseSnapshot.pars.slice()
   : null;
 
-let dists = null;
+let dists = strokeCourseSnapshot
+  ? strokeCourseSnapshot.hole_data.map(
+      hole => hole.distance_m
+    )
+  : null;
 
   // -------------------------------------------------
   // ✅ Try approved templates first
@@ -2836,11 +2864,13 @@ let dists = null;
             : null
           : null;
 
-        const distVal = dists
-          ? Number.isFinite(Number(dists[i - 1]))
-            ? Number(dists[i - 1])
-            : null
-          : null;
+        const distVal =
+  dists &&
+  dists[i - 1] != null &&
+  Number.isFinite(Number(dists[i - 1])) &&
+  Number(dists[i - 1]) > 0
+    ? Number(dists[i - 1])
+    : null;
 
         await client.query(
           `
