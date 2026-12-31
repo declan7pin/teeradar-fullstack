@@ -13572,6 +13572,70 @@ showCourseAutocomplete([
       "block";
   }
 }
+
+    // ============================================================
+// VALIDATED COURSE SELECTION STATE
+// ============================================================
+
+let selectedValidatedClub = null;
+let selectedValidatedLayout = null;
+
+function showValidatedClubAutocomplete(clubs, onSelect) {
+
+  if (!courseAutoList) return;
+
+  courseAutoList.innerHTML = "";
+
+  if (!clubs.length) {
+
+    courseAutoList.innerHTML = `
+      <div class="courseOptionCard">
+        <div class="courseOptionTitle">
+          No validated courses found
+        </div>
+        <div class="courseOptionMeta">
+          Try another course name.
+        </div>
+      </div>
+    `;
+
+    courseAutoList.style.display = "block";
+    return;
+  }
+
+  for (const club of clubs) {
+
+    const div = document.createElement("div");
+
+    div.className = "courseOptionCard";
+
+    div.innerHTML = `
+      <div class="courseOptionTitle">
+        ${escapeHtml(club.club_name)}
+      </div>
+      <div class="courseOptionMeta">
+        ${escapeHtml(club.state || "")}
+      </div>
+      <div class="courseOptionRating">
+        <span class="courseBadge">
+          Verified course data
+        </span>
+      </div>
+    `;
+
+    div.addEventListener("click", () => {
+
+      onSelect(club);
+
+    });
+
+    courseAutoList.appendChild(div);
+
+  }
+
+  courseAutoList.style.display = "block";
+
+}
     
 // ============================================================
 // VALIDATED API COURSE SEARCH
