@@ -314,6 +314,7 @@ let courseSelectionConfirmed = false;
 
 let selectedDirectoryId = null;
   let validatedSelection;
+  let validatedTeeValue = "";
 let namedLayout = null;
 let courseLayoutKey = null;
 let layoutPending = false;
@@ -1319,9 +1320,15 @@ let originalNineControl = null;
 
   }
 
-  function chooseCourse(id, confirmed = false, order = undefined) {
+  function chooseCourse(
+  id,
+  confirmed = false,
+  order = undefined,
+  teeValue = ""
+) {
 
   validatedSelection = order;
+  validatedTeeValue = String(teeValue || "");
 
     restoreTee();
     restoreNine();
@@ -1591,6 +1598,20 @@ let originalNineControl = null;
   }
 
   function syncSharedTee() {
+    if (validatedSelection !== undefined) {
+  restoreTee();
+
+  sharedTee =
+    active() &&
+    course &&
+    ratingOptions().some(
+      o => o.value === validatedTeeValue
+    )
+      ? validatedTeeValue
+      : "";
+
+  return;
+}
 
     if (!active() || !course) {
 
@@ -3057,11 +3078,12 @@ document
 
     },
 
-        validatedLayoutSelected(order) {
+     validatedLayoutSelected(order, teeValue = "") {
   chooseCourse(
     order?.course_id || null,
-    true,
-    order || null
+    Boolean(order),
+    order || null,
+    teeValue
   );
 },
         courseSelected() {
