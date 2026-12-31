@@ -13581,6 +13581,53 @@ let selectedValidatedClub = null;
 let selectedValidatedLayout = null;
 
     // ============================================================
+// GROUP VALIDATED NINE-HOLE OPTIONS
+// ============================================================
+
+function groupValidatedNineOptions(orders) {
+
+  const groups = new Map();
+
+  for (const order of orders || []) {
+
+    if (order.holes !== 9) continue;
+
+    const name = String(
+      order.first_nine || ""
+    ).trim();
+
+    if (!name) continue;
+
+    const namedPair =
+      String(order.course_name || "")
+        .split(/\s*\+\s*/).length === 2;
+
+    const key = namedPair
+      ? name.toLowerCase()
+      : `${order.course_id}:${order.nine_loop}`;
+
+    if (!groups.has(key)) {
+
+      groups.set(key, {
+        key,
+        name,
+        course_name: order.course_name,
+        configurations: []
+      });
+
+    }
+
+    groups.get(key).configurations.push(order);
+
+  }
+
+  return Array.from(groups.values()).sort(
+    (a, b) => a.name.localeCompare(b.name)
+  );
+
+}
+
+    // ============================================================
 // BUILD VALIDATED PLAYING ORDERS
 // ============================================================
 
