@@ -415,6 +415,237 @@ router.get("/courses/search", async (req, res) => {
   }
 
 });
+
+// ============================================================
+// SEARCH GOLFAPI DIRECTORY
+// INCLUDES NOT-YET-IMPORTED COURSES
+// ============================================================
+
+router.get("/courses/directory", async (req, res) => {
+  try {
+
+    const query = req.query.q;
+    const state = req.query.state;
+
+    const stateNames = {
+      WA: "WESTERN AUSTRALIA",
+      NT: "NORTHERN TERRITORY",
+      QLD: "QUEENSLAND",
+      NSW: "NEW SOUTH WALES",
+      VIC: "VICTORIA",
+      SA: "SOUTH AUSTRALIA",
+      TAS: "TASMANIA",
+      ACT: "AUSTRALIAN CAPITAL TERRITORY"
+    };
+
+    if (
+      typeof query !== "string" ||
+      query.length > 100 ||
+      query.trim().length < 2 ||
+      typeof state !== "string" ||
+      !Object.prototype.hasOwnProperty.call(
+        stateNames,
+        state.trim().toUpperCase()
+      )
+    ) {
+      return res.status(400).json({
+        ok: false,
+        error: "invalid_search_query"
+      });
+    }
+
+    const search = query.trim().toLowerCase();
+    const stateCode = state.trim().toUpperCase();
+
+    const stateAliases = [
+      stateCode,
+      stateNames[stateCode]
+    ];
+
+    const { rows } = await db.query(`
+      WITH matched_clubs AS (
+        SELECT golfapi_club_id
+        FROM golf_api_courses
+
+        WHERE golfapi_course_id IS NOT NULL
+          AND golfapi_club_id IS NOT NULL
+          AND NULLIF(BTRIM(club_name), '') IS NOT NULL
+          AND num_holes IN (9, 18)
+
+          AND UPPER(BTRIM(country))
+            IN ('AU', 'AUS', 'AUSTRALIA')
+
+          AND UPPER(BTRIM(state))
+            = ANY($2::text[])
+
+          AND POSITION(
+            $1 IN LOWER(
+              CONCAT_WS(
+                ' ',
+                club_name,
+                course_name,
+                city
+              )
+            )
+          ) > 0
+
+        GROUP BY golfapi_club_id
+
+        ORDER BY
+          MIN(CASE
+            WHEN LOWER(BTRIM(club_name)) = $1 THEN 0
+            WHEN LEFT(
+              LOWER(BTRIM(club_name)),
+              LENGTH($1)
+            ) = $1 THEN 1
+            ELSE 2
+          END),
+          MIN(club_name),
+          golfapi_club_id
+
+        LIMIT 30
+      )
+
+      SELECT c.*
+      FROM golf_api_courses c
+
+      JOIN matched_clubs m
+        ON m.golfapi_club_id = c.golfapi_club_id
+
+      WHERE c.golfapi_course_id IS NOT NULL
+        AND c.num_holes IN (9, 18)
+
+        AND UPPER(BTRIM(c.country))
+          IN ('AU', 'AUS', 'AUSTRALIA')
+
+        AND UPPER(BTRIM(c.state))
+          = ANY($2::text[])
+
+      ORDER BY
+        c.club_name,
+        c.course_name,
+        c.golfapi_course_id
+
+    `, [search, stateAliases]);
+
+    const clubs = new Map();
+
+    for (const course of rows) {
+
+      const clubId = String(
+        course.golfapi_club_id
+      ).trim();
+
+      const courseId = String(
+        course.golfapi_course_id
+      ).trim();
+
+      if (!clubId || !courseId) continue;
+
+      const holes = Number(course.num_holes);
+
+      const loaded =
+        course.course_data_loaded === true;
+
+      let eligible = [];
+
+      if (loaded) {
+        try {
+          eligible = getEligibleRoundLayouts(course);
+        } catch (err) {
+          console.warn(
+            "COURSE VALIDATION FAILED:",
+            courseId,
+            err.message
+          );
+        }
+      }
+
+      const expected = holes === 18
+        ? [
+            { holes: 18, nine_loop: "front" },
+            { holes: 9, nine_loop: "front" },
+            { holes: 9, nine_loop: "back" }
+          ]
+        : [
+            { holes: 9, nine_loop: "front" }
+          ];
+
+      const layouts = expected.map(layout => {
+
+        const validated = eligible.find(item =>
+          Number(item.holes) === layout.holes &&
+          (item.nine_loop || "front") === layout.nine_loop
+        );
+
+        const tees = Array.isArray(validated?.tees)
+          ? validated.tees
+          : [];
+
+        return {
+          ...layout,
+
+          status: !loaded
+            ? "needs_import"
+            : tees.length
+              ? "ready"
+              : "unavailable",
+
+          tees
+        };
+
+      });
+
+      if (!clubs.has(clubId)) {
+
+        clubs.set(clubId, {
+          club_id: clubId,
+          club_name: course.club_name,
+          city: course.city,
+          state: stateCode,
+          country: course.country,
+          courses: []
+        });
+
+      }
+
+      clubs.get(clubId).courses.push({
+        course_id: courseId,
+        course_name: course.course_name,
+        num_holes: holes,
+
+        course_data_loaded: loaded,
+
+        has_gps: course.has_gps === true,
+
+        coordinates_loaded:
+          course.coordinates_loaded === true,
+
+        layouts
+      });
+
+    }
+
+    return res.json({
+      ok: true,
+      clubs: Array.from(clubs.values())
+    });
+
+  } catch (err) {
+
+    console.error(
+      "COURSE DIRECTORY SEARCH ERROR:",
+      err
+    );
+
+    return res.status(500).json({
+      ok: false,
+      error: "course_search_failed"
+    });
+
+  }
+});
+
 // ============================================================
 // GET COURSE AND AVAILABLE TEES
 // ============================================================
