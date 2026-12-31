@@ -30,6 +30,7 @@ import {
   getGameCourseTees,
   buildGameCourseSnapshot,
   calculateGameCourseHandicap,
+  getEligibleRoundLayouts,
 } from "./gameCourseData.js";
 
 const router = express.Router();
@@ -307,6 +308,113 @@ router.get("/handicap/:userId", async (req, res) => {
   }
 });
 
+// ============================================================
+// SEARCH VALIDATED ROUND COURSES
+// ============================================================
+
+router.get("/courses/search", async (req, res) => {
+
+  try {
+
+    const query = req.query.q ?? "";
+
+    if (
+      typeof query !== "string" ||
+      query.length > 100
+    ) {
+      return res.status(400).json({
+        ok: false,
+        error: "invalid_search_query"
+      });
+    }
+
+    const search = query.trim().toLowerCase();
+
+    const { rows } = await db.query(`
+      SELECT *
+      FROM golf_api_courses
+      WHERE course_data_loaded = true
+        AND golfapi_course_id IS NOT NULL
+        AND golfapi_club_id IS NOT NULL
+        AND num_holes IN (9, 18)
+        AND (
+          $1 = ''
+          OR POSITION(
+            $1 IN LOWER(
+              CONCAT_WS(
+                ' ',
+                club_name,
+                course_name,
+                city,
+                state,
+                country
+              )
+            )
+          ) > 0
+        )
+      ORDER BY
+        club_name,
+        course_name,
+        golfapi_course_id
+    `, [search]);
+
+    const clubs = new Map();
+
+    for (const course of rows) {
+
+      const layouts = getEligibleRoundLayouts(course);
+
+      if (!layouts.length) continue;
+
+      const clubId = String(course.golfapi_club_id);
+
+      const courseId = String(course.golfapi_course_id);
+
+      if (!clubs.has(clubId)) {
+
+        clubs.set(clubId, {
+          club_id: clubId,
+          club_name: course.club_name,
+          city: course.city,
+          state: course.state,
+          country: course.country,
+          courses: []
+        });
+
+      }
+
+      clubs.get(clubId).courses.push({
+        course_id: courseId,
+        course_name: course.course_name,
+        num_holes: Number(course.num_holes),
+        has_gps: course.has_gps === true,
+        coordinates_loaded:
+          course.coordinates_loaded === true,
+        layouts
+      });
+
+    }
+
+    return res.json({
+      ok: true,
+      clubs: Array.from(clubs.values())
+    });
+
+  } catch (err) {
+
+    console.error(
+      "VALIDATED COURSE SEARCH ERROR:",
+      err
+    );
+
+    return res.status(500).json({
+      ok: false,
+      error: "course_search_failed"
+    });
+
+  }
+
+});
 // ============================================================
 // GET COURSE AND AVAILABLE TEES
 // ============================================================
