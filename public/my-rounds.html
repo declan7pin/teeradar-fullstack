@@ -13684,7 +13684,9 @@ function buildValidatedPlayingOrders(club) {
 
         course_name: courseName,
 
-        holes,
+provider_holes: Number(course.num_holes),
+
+holes,
 
         nine_loop: nineLoop,
 
@@ -13817,9 +13819,679 @@ async function searchValidatedRoundClubs(query, state) {
     );
 
 }
+
+    const validatedCoursePreviewEnabled = (() => {
+  try {
+    return sessionStorage.getItem(
+      "teeradar_validated_course_preview"
+    ) === "1";
+  } catch {
+    return false;
+  }
+})();
+
+let selectedValidatedTee = null;
+
+function validatedCourseSetupActive() {
+  return validatedCoursePreviewEnabled && !currentRoundId;
+}
+
+// ============================================================
+// GROUP VALIDATED COURSE LAYOUTS
+// ============================================================
+
+function buildValidatedCourseFamilies(orders) {
+
+  const families = new Map();
+
+  for (const order of orders) {
+
+    const name = String(order.course_name || "").trim();
+
+    const paired =
+      name.split(/\s*\+\s*/).length === 2;
+
+    const key = paired
+      ? "named-nines"
+      : "course:" +
+        (name.toLowerCase() || order.course_id) +
+        ":" + order.provider_holes;
+
+    if (!families.has(key)) {
+
+      families.set(key, {
+        key,
+        name: paired ? "Named nines" : (name || "Course"),
+        orders: []
+      });
+
+    }
+
+    families.get(key).orders.push(order);
+  }
+
+  return [...families.values()].sort(
+    (a, b) => a.name.localeCompare(b.name)
+  );
+}
+
+// ============================================================
+// GROUP VALIDATED TEE OPTIONS
+// ============================================================
+
+function buildValidatedTeeChoices(orders) {
+
+  const choices = new Map();
+
+  const preferred = [...orders].sort((a, b) =>
+    Number(b.coordinates_loaded) -
+    Number(a.coordinates_loaded) ||
+
+    Number(b.has_gps) -
+    Number(a.has_gps) ||
+
+    Number(b.provider_holes === 9) -
+    Number(a.provider_holes === 9) ||
+
+    String(a.course_id).localeCompare(String(b.course_id)) ||
+
+    Number(b.nine_loop === "front") -
+    Number(a.nine_loop === "front")
+  );
+
+  for (const order of preferred) {
+
+    for (const tee of order.tees || []) {
+
+      const name = String(tee.tee_name || "").trim();
+
+      if (!name || tee.tee_id == null) continue;
+
+      for (const category of tee.rating_categories || []) {
+
+        if (!["men", "women"].includes(category)) continue;
+
+        const key = name.toLowerCase() + "|" + category;
+
+        if (choices.has(key)) continue;
+
+        choices.set(key, {
+          key,
+          label: name + " · " +
+            (category === "men" ? "Men" : "Women"),
+          name,
+          order,
+          tee,
+          category,
+          gameValue: JSON.stringify([
+            String(tee.tee_id),
+            category
+          ])
+        });
+
+      }
+
+    }
+
+  }
+
+  return [...choices.values()].sort(
+    (a, b) => a.label.localeCompare(b.label)
+  );
+}
+
+    function initValidatedCourseAutocomplete() {
+
+  if (!courseEl || !courseAutoList || !teeWrap) return;
+  if (document.getElementById("validatedRoundSetup")) return;
+
+  createFormPanel.classList.add("tr-validated-setup");
+
+  layoutEl.closest(".row")?.setAttribute(
+    "id",
+    "validatedLegacyLayoutRow"
+  );
+
+  document.head.insertAdjacentHTML("beforeend", `
+    <style>
+      html:not(.round-mode) #createFormPanel.tr-validated-setup #teeWrap,
+      html:not(.round-mode) #createFormPanel.tr-validated-setup #ninesWrap,
+      html:not(.round-mode) #createFormPanel.tr-validated-setup #nineLoopWrap,
+      html:not(.round-mode) #createFormPanel.tr-validated-setup #validatedLegacyLayoutRow {
+        display: none !important;
+      }
+
+      #validatedRoundSetup [hidden] {
+        display: none !important;
+      }
+    </style>
+  `);
+
+  teeWrap.insertAdjacentHTML("beforebegin", `
+    <div id="validatedRoundSetup">
+
+      <div id="validatedFamilyWrap" hidden>
+        <label for="validatedFamily">Course layout</label>
+        <select id="validatedFamily"></select>
+      </div>
+
+      <div id="validatedFirstWrap" hidden>
+        <label id="validatedFirstLabel" for="validatedFirst">
+          First 9
+        </label>
+        <select id="validatedFirst"></select>
+      </div>
+
+      <div id="validatedSecondWrap" hidden>
+        <label for="validatedSecond">Second 9</label>
+        <select id="validatedSecond"></select>
+      </div>
+
+      <div id="validatedTeeWrap" hidden>
+        <label for="validatedTee">Tee / rating</label>
+        <select id="validatedTee"></select>
+      </div>
+
+      <div
+        id="validatedCourseStatus"
+        class="muted"
+        role="status"
+        style="margin-top:6px;"
+      ></div>
+
+    </div>
+  `);
+
+  const byId = id => document.getElementById(id);
+
+  const familyEl = byId("validatedFamily");
+  const firstEl = byId("validatedFirst");
+  const secondEl = byId("validatedSecond");
+  const validatedTeeEl = byId("validatedTee");
+
+  const familyWrap = byId("validatedFamilyWrap");
+  const firstWrap = byId("validatedFirstWrap");
+  const secondWrap = byId("validatedSecondWrap");
+  const validatedTeeWrap = byId("validatedTeeWrap");
+  const statusEl = byId("validatedCourseStatus");
+
+  let families = [];
+  let teeChoices = [];
+  let searchTimer = null;
+  let searchSequence = 0;
+
+  function options(select, entries, placeholder, autoSingle = true) {
+
+    select.replaceChildren();
+
+    const initial = document.createElement("option");
+    initial.value = "";
+    initial.textContent = placeholder;
+    select.appendChild(initial);
+
+    for (const entry of entries) {
+      const option = document.createElement("option");
+      option.value = entry.value;
+      option.textContent = entry.label;
+      select.appendChild(option);
+    }
+
+    select.value =
+      autoSingle && entries.length === 1
+        ? entries[0].value
+        : "";
+  }
+
+  function uniqueNames(orders, field) {
+
+    const result = new Map();
+
+    for (const order of orders) {
+
+      const name = String(order[field] || "").trim();
+
+      if (name && !result.has(name.toLowerCase())) {
+        result.set(name.toLowerCase(), name);
+      }
+    }
+
+    return [...result]
+      .sort((a, b) => a[1].localeCompare(b[1]))
+      .map(([value, label]) => ({ value, label }));
+  }
+
+  function hideSearch() {
+    courseAutoList.style.display = "none";
+    courseAutoList.replaceChildren();
+  }
+
+  function cancelSearch() {
+    clearTimeout(searchTimer);
+    searchSequence++;
+    hideSearch();
+  }
+
+  function status(message) {
+    statusEl.textContent = message;
+  }
+
+  function notifyGame(order, teeValue) {
+    window.TeeRadarGamePreview?.validatedLayoutSelected?.(
+      order,
+      teeValue
+    );
+  }
+
+  function clearExactSelection() {
+
+    selectedValidatedLayout = null;
+    selectedValidatedTee = null;
+    selectedGolfApiCourseId = null;
+
+    uiSelectedTee = "";
+    uiNineSingle = "";
+    uiNineFront = "";
+    uiNineBack = "";
+
+    layoutEl.value = "";
+
+    notifyGame(null, "");
+  }
+
+  function clearClub() {
+
+    selectedValidatedClub = null;
+    selectedCourseKey = "";
+
+    families = [];
+    teeChoices = [];
+
+    clearExactSelection();
+
+    for (const option of holesEl.options) {
+      option.disabled = false;
+    }
+
+    options(familyEl, [], "Select course layout");
+    options(firstEl, [], "Select nine");
+    options(secondEl, [], "Select second nine");
+    options(validatedTeeEl, [], "Select tee / rating");
+
+    familyWrap.hidden = true;
+    firstWrap.hidden = true;
+    secondWrap.hidden = true;
+    validatedTeeWrap.hidden = true;
+
+    status("Select a course from the verified search results.");
+  }
+
+  function candidatesForFamily() {
+
+    const family = families.find(
+      item => item.key === familyEl.value
+    );
+
+    return (family?.orders || []).filter(
+      order => order.holes === Number(holesEl.value)
+    );
+  }
+
+  function candidatesForFirst() {
+
+    return candidatesForFamily().filter(order =>
+      String(order.first_nine || "")
+        .trim()
+        .toLowerCase() === firstEl.value
+    );
+  }
+
+  function candidatesForPlayingOrder() {
+
+    const first = candidatesForFirst();
+
+    if (Number(holesEl.value) === 9) return first;
+
+    return first.filter(order =>
+      String(order.second_nine || "")
+        .trim()
+        .toLowerCase() === secondEl.value
+    );
+  }
+
+  function commitTee() {
+
+    clearExactSelection();
+
+    const choice = teeChoices.find(
+      item => item.key === validatedTeeEl.value
+    );
+
+    if (
+      !selectedValidatedClub ||
+      !choice ||
+      !candidatesForPlayingOrder().includes(choice.order)
+    ) {
+      status("Select a tee and rating.");
+      return;
+    }
+
+    const order = choice.order;
+
+    selectedValidatedLayout = order;
+    selectedValidatedTee = choice;
+
+    selectedGolfApiCourseId = String(order.course_id);
+
+    selectedCourseKey = courseKey(
+      selectedValidatedClub.club_name,
+      selectedValidatedClub.state
+    );
+
+    uiSelectedTee = choice.name;
+
+    uiNineSingle =
+      order.holes === 9 ? order.first_nine : "";
+
+    uiNineFront =
+      order.holes === 18 ? order.first_nine : "";
+
+    uiNineBack =
+      order.holes === 18 ? order.second_nine : "";
+
+    layoutEl.value = order.holes === 9
+      ? order.first_nine
+      : order.first_nine + " / " + order.second_nine;
+
+    nineLoopEl.value = order.nine_loop || "front";
+    parModeEl.value = "published";
+
+    notifyGame(order, choice.gameValue);
+
+    status(
+      order.coordinates_loaded
+        ? "Course, playing order and tee verified."
+        : "Course, playing order and tee verified. GPS coordinates are not confirmed."
+    );
+
+    console.log("TeeRadar validated course setup", {
+      club: selectedValidatedClub.club_name,
+      course_id: order.course_id,
+      provider_layout: order.course_name,
+      holes: order.holes,
+      first: order.first_nine,
+      second: order.second_nine,
+      nine_loop: order.nine_loop,
+      tee: choice.name,
+      tee_id: String(choice.tee.tee_id),
+      rating: choice.category
+    });
+  }
+
+  function renderTees() {
+
+    clearExactSelection();
+
+    const candidates = candidatesForPlayingOrder();
+
+    teeChoices = buildValidatedTeeChoices(candidates);
+
+    validatedTeeWrap.hidden = !candidates.length;
+
+    options(
+      validatedTeeEl,
+      teeChoices.map(choice => ({
+        value: choice.key,
+        label: choice.label
+      })),
+      "Select tee / rating",
+      false
+    );
+
+    status(
+      candidates.length
+        ? (
+            teeChoices.length
+              ? "Select a tee and rating."
+              : "No compatible tees are available for this playing order."
+          )
+        : "Select your playing order."
+    );
+  }
+
+  function renderSecond() {
+
+    const holes = Number(holesEl.value);
+
+    const entries = holes === 18
+      ? uniqueNames(candidatesForFirst(), "second_nine")
+      : [];
+
+    secondWrap.hidden =
+      holes !== 18 || !firstEl.value;
+
+    options(secondEl, entries, "Select second nine");
+
+    renderTees();
+  }
+
+  function renderFirst() {
+
+    const candidates = candidatesForFamily();
+    const holes = Number(holesEl.value);
+
+    byId("validatedFirstLabel").textContent =
+      holes === 9
+        ? "Which 9 are you playing?"
+        : "First 9";
+
+    firstWrap.hidden = !candidates.length;
+
+    options(
+      firstEl,
+      uniqueNames(candidates, "first_nine"),
+      holes === 9 ? "Select nine" : "Select first nine"
+    );
+
+    renderSecond();
+  }
+
+  function renderFamilies() {
+
+    clearExactSelection();
+
+    const available = families.filter(family =>
+      family.orders.some(
+        order => order.holes === Number(holesEl.value)
+      )
+    );
+
+    familyWrap.hidden = available.length <= 1;
+
+    options(
+      familyEl,
+      available.map(family => ({
+        value: family.key,
+        label: family.name
+      })),
+      "Select course layout"
+    );
+
+    renderFirst();
+
+    if (!available.length) {
+      status("No verified playing order exists for this number of holes.");
+    }
+  }
+
+  function selectClub(club) {
+
+    cancelSearch();
+    clearClub();
+
+    const orders = buildValidatedPlayingOrders(club);
+
+    families = buildValidatedCourseFamilies(orders);
+
+    if (!families.length) {
+      status("This club has no eligible course layouts.");
+      return;
+    }
+
+    selectedValidatedClub = club;
+
+    courseEl.value = String(club.club_name || "").trim();
+
+    stateEl.value = String(club.state || "")
+      .trim()
+      .toUpperCase();
+
+    selectedCourseKey = courseKey(
+      courseEl.value,
+      stateEl.value
+    );
+
+    const supportedHoles = new Set(
+      orders.map(order => order.holes)
+    );
+
+    for (const option of holesEl.options) {
+      option.disabled =
+        !supportedHoles.has(Number(option.value));
+    }
+
+    if (!supportedHoles.has(Number(holesEl.value))) {
+      holesEl.value = supportedHoles.has(18) ? "18" : "9";
+    }
+
+    renderFamilies();
+  }
+
+  function showSearchStatus(message) {
+
+    courseAutoList.replaceChildren();
+
+    const card = document.createElement("div");
+
+    card.className = "courseOptionCard";
+    card.textContent = message;
+
+    courseAutoList.appendChild(card);
+    courseAutoList.style.display = "block";
+  }
+
+  async function runSearch() {
+
+    const query = courseEl.value.trim();
+    const state = stateEl.value;
+    const sequence = ++searchSequence;
+
+    if (query.length < 2) {
+      hideSearch();
+      return;
+    }
+
+    try {
+
+      const clubs = await searchValidatedRoundClubs(
+        query,
+        state
+      );
+
+      if (
+        sequence !== searchSequence ||
+        query !== courseEl.value.trim() ||
+        state !== stateEl.value ||
+        !validatedCourseSetupActive()
+      ) return;
+
+      showValidatedClubAutocomplete(clubs, selectClub);
+
+    } catch (error) {
+
+      if (sequence !== searchSequence) return;
+
+      console.error("Validated course search failed:", error);
+
+      showSearchStatus(
+        "Course search unavailable. Please try again."
+      );
+    }
+  }
+
+  courseEl.addEventListener("input", () => {
+
+    cancelSearch();
+    clearClub();
+
+    if (courseEl.value.trim().length >= 2) {
+      searchTimer = setTimeout(runSearch, 300);
+    }
+  });
+
+  courseEl.addEventListener("keydown", event => {
+
+    if (event.key !== "Enter") return;
+
+    event.preventDefault();
+    cancelSearch();
+
+    if (selectedValidatedClub) return;
+
+    void runSearch();
+  });
+
+  stateEl.addEventListener("change", () => {
+
+    cancelSearch();
+    clearClub();
+
+    if (courseEl.value.trim().length >= 2) {
+      void runSearch();
+    }
+  });
+
+  holesEl.addEventListener("change", () => {
+    if (selectedValidatedClub) renderFamilies();
+  });
+
+  familyEl.addEventListener("change", renderFirst);
+  firstEl.addEventListener("change", renderSecond);
+  secondEl.addEventListener("change", renderTees);
+  validatedTeeEl.addEventListener("change", commitTee);
+
+  document.addEventListener("click", event => {
+
+    if (
+      event.target === courseEl ||
+      courseAutoList.contains(event.target)
+    ) return;
+
+    cancelSearch();
+  });
+
+  openStartRoundBtn?.addEventListener("click", () => {
+
+    if (!createFormPanel.classList.contains("open")) return;
+
+    cancelSearch();
+
+    courseEl.value = "";
+
+    clearClub();
+  });
+
+  if (validatedCourseSetupActive()) {
+    clearClub();
+  }
+}
     
 async function initCourseAutocomplete() {
   if (!courseEl || !courseAutoList) return;
+
+  if (validatedCoursePreviewEnabled) {
+    initValidatedCourseAutocomplete();
+    return;
+  }
 
   let searchTimer = null;
   let searchSequence = 0;
@@ -14384,6 +15056,7 @@ if (!currentRoundId) {
     // ✅ Build the nines + tee dropdowns from scorecards
     // -----------------------------
     async function refreshNinesAndTeesUI(){
+      if (validatedCourseSetupActive()) return;
       const course = String(courseEl.value || "").trim();
       const state = String(stateEl.value || "").trim().toUpperCase();
       const holes = Number(holesEl.value || 18);
@@ -19354,6 +20027,15 @@ if (roundModeExitBtn) {
   startLiveScoreSync();
 }
     async function createRound(){
+
+      if (validatedCourseSetupActive()) {
+  setToast(
+    leftToast,
+    "Stroke Play creation is not enabled in this course-selection test yet.",
+    false
+  );
+  return;
+}
 
   // Prevent preview-only game modes from
   // creating an ordinary Stroke Play round.
