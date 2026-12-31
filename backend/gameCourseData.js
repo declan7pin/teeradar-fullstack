@@ -566,8 +566,10 @@ export async function prepareGameCourse({
 // ============================================================
 // VALIDATED ROUND LAYOUTS AND TEES
 // ============================================================
-
-export function getEligibleRoundLayouts(course) {
+export function getEligibleRoundLayouts(
+  course,
+  { includeStrokeOnly = false } = {}
+) {
 
   if (!course?.course_data_loaded) {
     return [];
@@ -600,6 +602,7 @@ export function getEligibleRoundLayouts(course) {
     for (const tee of tees) {
 
       const ratingCategories = [];
+      const strokeOnlyCategories = [];
 
       for (const category of ["men", "women"]) {
 
@@ -614,19 +617,36 @@ export function getEligibleRoundLayouts(course) {
           });
 
           if (snapshot.rating_available) {
+
             ratingCategories.push(category);
+
+          } else if (includeStrokeOnly) {
+
+            strokeOnlyCategories.push(category);
+
           }
 
         } catch {
-          // Exclude unsupported tee configurations.
+          // Exclude invalid course configurations.
         }
       }
 
-      if (ratingCategories.length > 0) {
+      if (
+        ratingCategories.length > 0 ||
+        strokeOnlyCategories.length > 0
+      ) {
 
         validTees.push({
           ...tee,
-          rating_categories: ratingCategories
+
+          rating_categories: ratingCategories,
+
+          ...(includeStrokeOnly
+            ? {
+                stroke_only_categories:
+                  strokeOnlyCategories
+              }
+            : {})
         });
 
       }
@@ -634,10 +654,22 @@ export function getEligibleRoundLayouts(course) {
 
     if (validTees.length > 0) {
 
+      const hasRatedTee = validTees.some(
+        tee => tee.rating_categories.length > 0
+      );
+
       eligible.push({
         holes: layout.holes,
         nine_loop: layout.nineLoop,
-        tees: validTees
+        tees: validTees,
+
+        ...(includeStrokeOnly
+          ? {
+              status: hasRatedTee
+                ? "ready"
+                : "stroke_play_only"
+            }
+          : {})
       });
 
     }
