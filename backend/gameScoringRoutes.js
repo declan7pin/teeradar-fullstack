@@ -470,7 +470,7 @@ router.get("/courses/directory", async (req, res) => {
         WHERE golfapi_course_id IS NOT NULL
           AND golfapi_club_id IS NOT NULL
           AND NULLIF(BTRIM(club_name), '') IS NOT NULL
-          AND num_holes IN (9, 18)
+          AND (num_holes IN (9, 18) OR num_holes IS NULL)
 
           AND UPPER(BTRIM(country))
             IN ('AU', 'AUS', 'AUSTRALIA')
@@ -513,7 +513,7 @@ router.get("/courses/directory", async (req, res) => {
         ON m.golfapi_club_id = c.golfapi_club_id
 
       WHERE c.golfapi_course_id IS NOT NULL
-        AND c.num_holes IN (9, 18)
+        AND (c.num_holes IN (9, 18) OR c.num_holes IS NULL)
 
         AND UPPER(BTRIM(c.country))
           IN ('AU', 'AUS', 'AUSTRALIA')
@@ -542,7 +542,9 @@ router.get("/courses/directory", async (req, res) => {
 
       if (!clubId || !courseId) continue;
 
-      const holes = Number(course.num_holes);
+      const holes = course.num_holes == null
+  ? null
+  : Number(course.num_holes);
 
       const loaded =
         course.course_data_loaded === true;
@@ -562,14 +564,16 @@ router.get("/courses/directory", async (req, res) => {
       }
 
       const expected = holes === 18
-        ? [
-            { holes: 18, nine_loop: "front" },
-            { holes: 9, nine_loop: "front" },
-            { holes: 9, nine_loop: "back" }
-          ]
-        : [
-            { holes: 9, nine_loop: "front" }
-          ];
+  ? [
+      { holes: 18, nine_loop: "front" },
+      { holes: 9, nine_loop: "front" },
+      { holes: 9, nine_loop: "back" }
+    ]
+  : holes === 9
+    ? [
+        { holes: 9, nine_loop: "front" }
+      ]
+    : [];
 
       const layouts = expected.map(layout => {
 
@@ -615,6 +619,11 @@ router.get("/courses/directory", async (req, res) => {
         num_holes: holes,
 
         course_data_loaded: loaded,
+        status: !loaded
+  ? "needs_import"
+  : layouts.some(layout => layout.status === "ready")
+    ? "ready"
+    : "unavailable",
 
         has_gps: course.has_gps === true,
 
