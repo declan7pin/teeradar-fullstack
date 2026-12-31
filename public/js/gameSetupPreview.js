@@ -313,6 +313,7 @@
 let courseSelectionConfirmed = false;
 
 let selectedDirectoryId = null;
+  let validatedSelection;
 let namedLayout = null;
 let courseLayoutKey = null;
 let layoutPending = false;
@@ -1178,10 +1179,13 @@ let originalNineControl = null;
     courseId =
       selectedDirectoryId;
 
-    fixedNine =
-      savedCourseDetails(
-        selectedCourseLabel
-      ).fixedNine;
+    fixedNine = validatedSelection
+  ? (
+      Number(validatedSelection.holes) === 9
+        ? validatedSelection.nine_loop
+        : ""
+    )
+  : savedCourseDetails(selectedCourseLabel).fixedNine;
 
     sharedTee = "";
 
@@ -1315,7 +1319,9 @@ let originalNineControl = null;
 
   }
 
-  function chooseCourse(id, confirmed = false) {
+  function chooseCourse(id, confirmed = false, order = undefined) {
+
+  validatedSelection = order;
 
     restoreTee();
     restoreNine();
@@ -1327,7 +1333,7 @@ let originalNineControl = null;
       selectedDirectoryId;
 
     courseSelectionConfirmed =
-      confirmed;
+  confirmed && (order === undefined || Boolean(order));
 
     namedLayout = null;
     courseLayoutKey = null;
@@ -1446,6 +1452,38 @@ let originalNineControl = null;
   // ============================================================
 
   function ratingOptions() {
+
+    if (validatedSelection !== undefined) {
+  if (
+    !course ||
+    !validatedSelection ||
+    String(course.course_id) !== String(validatedSelection.course_id) ||
+    Number(holesEl.value) !== Number(validatedSelection.holes)
+  ) return [];
+
+  const options = new Map();
+
+  for (const tee of validatedSelection.tees || []) {
+    if (tee.tee_id == null || !tee.tee_name) continue;
+
+    for (const category of tee.rating_categories || []) {
+      if (!["men", "women"].includes(category)) continue;
+
+      const value = JSON.stringify([
+        String(tee.tee_id),
+        category
+      ]);
+
+      options.set(value, {
+        value,
+        label: tee.tee_name + " · " +
+          (category === "men" ? "Men" : "Women")
+      });
+    }
+  }
+
+  return [...options.values()];
+}
 
     const options = [];
 
@@ -1644,13 +1682,14 @@ let originalNineControl = null;
     function courseStatus() {
 
   const showNine =
-    !namedLayout &&
+  !validatedSelection &&
+  !namedLayout &&
     Number(holesEl.value) === 9 &&
     Number(course?.num_holes) === 18;
 
   form.classList.toggle(
     "tr-game-named",
-    Boolean(namedLayout)
+    Boolean(validatedSelection || namedLayout)
   );
 
     form.classList.toggle(
@@ -2402,6 +2441,21 @@ document
 
   function validatedPayload() {
 
+    if (validatedSelection !== undefined) {
+  if (
+    !validatedSelection ||
+    typeof selectedValidatedLayout === "undefined" ||
+    selectedValidatedLayout !== validatedSelection ||
+    String(validatedSelection.course_id) !== String(courseId) ||
+    Number(validatedSelection.holes) !== Number(holesEl.value) ||
+    String(validatedSelection.nine_loop || "front") !== loop()
+  ) {
+    throw new Error(
+      "Confirm the course, playing order and tee before creating this round."
+    );
+  }
+}
+
   if (!active()) {
 
     throw new Error(
@@ -3003,6 +3057,13 @@ document
 
     },
 
+        validatedLayoutSelected(order) {
+  chooseCourse(
+    order?.course_id || null,
+    true,
+    order || null
+  );
+},
         courseSelected() {
 
       chooseCourse(
