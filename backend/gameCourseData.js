@@ -548,3 +548,85 @@ export async function prepareGameCourse({
     })
   };
 }
+// ============================================================
+// VALIDATED ROUND LAYOUTS AND TEES
+// ============================================================
+
+export function getEligibleRoundLayouts(course) {
+
+  if (!course?.course_data_loaded) {
+    return [];
+  }
+
+  const courseHoles = Number(course.num_holes);
+
+  if (![9, 18].includes(courseHoles)) {
+    return [];
+  }
+
+  const tees = getGameCourseTees(course);
+
+  const layouts = courseHoles === 18
+    ? [
+        { holes: 18, nineLoop: "front" },
+        { holes: 9, nineLoop: "front" },
+        { holes: 9, nineLoop: "back" }
+      ]
+    : [
+        { holes: 9, nineLoop: "front" }
+      ];
+
+  const eligible = [];
+
+  for (const layout of layouts) {
+
+    const validTees = [];
+
+    for (const tee of tees) {
+
+      const ratingCategories = [];
+
+      for (const category of ["men", "women"]) {
+
+        try {
+
+          const snapshot = buildGameCourseSnapshot({
+            course,
+            teeId: tee.tee_id,
+            holes: layout.holes,
+            nineLoop: layout.nineLoop,
+            ratingCategory: category
+          });
+
+          if (snapshot.rating_available) {
+            ratingCategories.push(category);
+          }
+
+        } catch {
+          // Exclude unsupported tee configurations.
+        }
+      }
+
+      if (ratingCategories.length > 0) {
+
+        validTees.push({
+          ...tee,
+          rating_categories: ratingCategories
+        });
+
+      }
+    }
+
+    if (validTees.length > 0) {
+
+      eligible.push({
+        holes: layout.holes,
+        nine_loop: layout.nineLoop,
+        tees: validTees
+      });
+
+    }
+  }
+
+  return eligible;
+}
