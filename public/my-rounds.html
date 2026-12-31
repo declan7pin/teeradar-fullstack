@@ -13573,7 +13573,56 @@ showCourseAutocomplete([
   }
 }
     
-   
+// ============================================================
+// VALIDATED API COURSE SEARCH
+// ============================================================
+
+async function searchValidatedRoundClubs(query, state) {
+
+  const search = String(query || "").trim();
+
+  const selectedState = String(
+    state || ""
+  ).trim().toUpperCase();
+
+  if (search.length < 2) return [];
+
+  const data = await api(
+    `/api/game-scoring/courses/search?q=${encodeURIComponent(search)}`,
+    { method: "GET" }
+  );
+
+  if (data?.ok !== true || !Array.isArray(data.clubs)) {
+    throw new Error("Validated course search failed.");
+  }
+
+  return data.clubs
+    .filter(club => {
+
+      const clubState = String(
+        club.state || ""
+      ).trim().toUpperCase();
+
+      const country = String(
+        club.country || ""
+      ).trim().toUpperCase();
+
+      return (
+        (!selectedState || clubState === selectedState) &&
+        ["AU", "AUS", "AUSTRALIA"].includes(country) &&
+        Array.isArray(club.courses) &&
+        club.courses.length > 0
+      );
+
+    })
+    .sort((a, b) =>
+      String(a.club_name).localeCompare(
+        String(b.club_name)
+      )
+    );
+
+}
+    
 async function initCourseAutocomplete() {
   if (!courseEl || !courseAutoList) return;
 
