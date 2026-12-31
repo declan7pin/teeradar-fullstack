@@ -482,13 +482,28 @@ export function buildGameCourseSnapshot({
 
     original_stroke_indexes: originalIndexes,
 
-    hole_data: selectedPars.map((par, index) => ({
-      hole_number: index + 1,
-      course_hole_number: start + index + 1,
-      par,
-      stroke_index: selectedIndexes[index],
-      original_stroke_index: originalIndexes[index]
-    })),
+    hole_data: selectedPars.map((par, index) => {
+
+  const physicalHole = start + index + 1;
+
+  const distance = validNumber(
+    tee[`length${physicalHole}`]
+  );
+
+  return {
+    hole_number: index + 1,
+    course_hole_number: physicalHole,
+    par,
+    stroke_index: selectedIndexes[index],
+    original_stroke_index: originalIndexes[index],
+
+    distance_m:
+      distance !== null && distance > 0
+        ? distance
+        : null
+  };
+
+}),
 
     warnings,
 
