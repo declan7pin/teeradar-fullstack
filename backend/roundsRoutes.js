@@ -730,6 +730,7 @@ async function getRoundOwner(roundId) {
     `
     SELECT
       id, user_id, course, layout, state, holes, par_mode,
+stroke_course_snapshot,
 players_count, player_names, player_user_ids,
 shared_upcoming_round_id,
 linked_master_round_id,
@@ -5759,8 +5760,21 @@ try {
         continue;
       }
 
-      const parVal =
-        h?.par === null ||
+      const snapshotHole =
+  owner.stroke_course_snapshot
+    ?.hole_data?.[holeNum - 1];
+
+if (
+  owner.stroke_course_snapshot &&
+  (!Number.isInteger(holeNum) || !snapshotHole)
+) {
+  continue;
+}
+
+const parVal =
+  snapshotHole
+    ? snapshotHole.par
+    : h?.par === null ||
         typeof h?.par ===
           "undefined" ||
         h?.par === ""
@@ -5768,7 +5782,9 @@ try {
           : Number(h.par);
 
       const distVal =
-        h?.distance_m === null ||
+  snapshotHole
+    ? snapshotHole.distance_m ?? null
+    : h?.distance_m === null ||
         typeof h?.distance_m ===
           "undefined" ||
         h?.distance_m === ""
@@ -6279,8 +6295,24 @@ const hasPutts =
         ? null
         : Number(putts);
 
-    const parVal =
-      par === null ||
+    const snapshotHole =
+  owner.stroke_course_snapshot
+    ?.hole_data?.[holeNum - 1];
+
+if (
+  owner.stroke_course_snapshot &&
+  (!Number.isInteger(holeNum) || !snapshotHole)
+) {
+  return res.status(400).json({
+    ok: false,
+    error: "Invalid course hole"
+  });
+}
+
+const parVal =
+  snapshotHole
+    ? snapshotHole.par
+    : par === null ||
       typeof par === "undefined" ||
       par === ""
         ? null
@@ -6292,7 +6324,9 @@ const hasPutts =
         : distance;
 
     const distVal =
-      distValRaw === null ||
+  snapshotHole
+    ? snapshotHole.distance_m ?? null
+    : distValRaw === null ||
       typeof distValRaw === "undefined" ||
       distValRaw === ""
         ? null
