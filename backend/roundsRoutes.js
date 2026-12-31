@@ -2,6 +2,10 @@
 import express from "express";
 import db from "./db.js";
 import {
+  getGameCourse,
+  buildGameCourseSnapshot
+} from "./gameCourseData.js";
+import {
   getFinishedIndividualGames
 } from "./gameStats.js";
 import { requireAuth } from "./auth.js";
@@ -743,7 +747,10 @@ LIMIT 1;
 async function getRoundWithHoles(roundId) {
   const roundRow = await db.query(
     `
-    SELECT id, user_id, course, layout, state, holes, par_mode, created_at,
+    SELECT id, user_id, course,
+   provider_course_id,
+   stroke_course_snapshot,
+   layout, state, holes, par_mode, created_at,
    players_count, player_names, player_user_ids,
    shared_upcoming_round_id,
    linked_master_round_id,
@@ -2328,6 +2335,7 @@ export async function createRoundWithSeededHoles({
   userId,
   course,
   provider_course_id = null,
+  validated_course_selection = null,
   layout = null,
   state = null,
   holes = 18,
@@ -2342,7 +2350,145 @@ export async function createRoundWithSeededHoles({
   linked_master_round_id = null,
   linked_player_number = null,
 }) {
-  const holesNum = Number(holes);
+  let strokeCourseSnapshot = null;
+
+if (validated_course_selection !== null) {
+
+  const selection = validated_course_selection;
+
+  if (
+    !selection ||
+    typeof selection !== "object" ||
+    typeof selection.course_id !== "string" ||
+    typeof selection.tee_id !== "string" ||
+    !["men", "women"].includes(selection.rating_category) ||
+    !["front", "back"].includes(selection.nine_loop)
+  ) {
+    return {
+      ok: false,
+      status: 400,
+      error: "Invalid course selection"
+    };
+  }
+
+  try {
+
+    // Use the exact provider ID, without another paid API request.
+
+    const result = await getGameCourse(
+      selection.course_id,
+      { allowApiLoad: false }
+    );
+
+    const providerCourse = result.course;
+
+    if (
+      !["AU", "AUS", "AUSTRALIA"].includes(
+        String(providerCourse.country || "")
+          .trim()
+          .toUpperCase()
+      )
+    ) {
+      throw new Error("Unsupported course country");
+    }
+
+    const selectedHoles = Number(holes);
+
+    if (
+      selectedHoles === 18 &&
+      selection.nine_loop === "back"
+    ) {
+      throw new Error(
+        "Reverse 18-hole order is not yet supported"
+      );
+    }
+
+    strokeCourseSnapshot = buildGameCourseSnapshot({
+      course: providerCourse,
+      teeId: selection.tee_id,
+      holes: selectedHoles,
+      nineLoop: selection.nine_loop,
+      ratingCategory: selection.rating_category
+    });
+
+    provider_course_id =
+      strokeCourseSnapshot.provider_course_id;
+
+    course = strokeCourseSnapshot.club_name;
+
+    const providerState = String(
+      providerCourse.state || ""
+    ).trim().toUpperCase();
+
+    const stateAliases = {
+      "WESTERN AUSTRALIA": "WA",
+      "SOUTH AUSTRALIA": "SA",
+      "NEW SOUTH WALES": "NSW",
+      "VICTORIA": "VIC",
+      "QUEENSLAND": "QLD",
+      "TASMANIA": "TAS",
+      "NORTHERN TERRITORY": "NT",
+      "AUSTRALIAN CAPITAL TERRITORY": "ACT"
+    };
+
+    state = stateAliases[providerState] || providerState;
+
+    if (!normaliseStateCode(state)) {
+      throw new Error("Unsupported course state");
+    }
+
+    const providerLayout = String(
+      strokeCourseSnapshot.course_name || ""
+    ).trim();
+
+    const parts = providerLayout
+      .split("+")
+      .map(part => part.trim())
+      .filter(Boolean);
+
+    if (selectedHoles === 9) {
+
+      if (parts.length === 2) {
+        layout = parts[
+          selection.nine_loop === "back" ? 1 : 0
+        ];
+      } else if (Number(providerCourse.num_holes) === 18) {
+        layout =
+          selection.nine_loop === "back"
+            ? "Back 9"
+            : "Front 9";
+      } else {
+        layout = providerLayout || "9 holes";
+      }
+
+    } else {
+
+      layout = parts.length === 2
+        ? parts.join(" / ")
+        : providerLayout || null;
+
+    }
+
+    par_mode = "published";
+
+    strokeCourseSnapshot.playing_layout = layout;
+
+  } catch (err) {
+
+    console.warn(
+      "Invalid validated Stroke Play setup:",
+      err.message
+    );
+
+    return {
+      ok: false,
+      status: 400,
+      error: "Selected course or tee is unavailable"
+    };
+  }
+}
+
+const holesNum = Number(holes);
 
   if (!userId) {
     return { ok: false, status: 401, error: "unauthorised" };
@@ -2381,14 +2527,17 @@ export async function createRoundWithSeededHoles({
     playerNames[0] = "";
   }
 
-  let pars = null;
-  let dists = null;
+  let pars = strokeCourseSnapshot
+  ? strokeCourseSnapshot.pars.slice()
+  : null;
+
+let dists = null;
 
   // -------------------------------------------------
   // ✅ Try approved templates first
   // -------------------------------------------------
-  if (mode === "published") {
-    let t = null;
+  if (mode === "published" && !strokeCourseSnapshot) {
+  let t = null;
 
     if (stateCode) {
       // 1) exact course/state/holes match
@@ -2661,6 +2810,21 @@ export async function createRoundWithSeededHoles({
       }
 
       insertedRoundId = Number(round.id);
+      if (strokeCourseSnapshot) {
+
+  await client.query(
+    `
+    UPDATE rounds
+    SET stroke_course_snapshot = $2::jsonb
+    WHERE id = $1
+    `,
+    [
+      insertedRoundId,
+      JSON.stringify(strokeCourseSnapshot)
+    ]
+  );
+
+}
 
       // -------------------------------------------------
       // Seed every hole inside SAME transaction/client
@@ -2784,6 +2948,7 @@ export async function createRoundWithSeededHoles({
     user_id,
     course,
     provider_course_id,
+    stroke_course_snapshot,
     layout,
     state,
         holes,
@@ -3791,6 +3956,7 @@ router.post("/", requireAuth, async (req, res) => {
    const {
   course,
   provider_course_id = null,
+     validated_course_selection = null,
   layout = null,
   state = null,
   holes = 18,
@@ -3806,6 +3972,7 @@ router.post("/", requireAuth, async (req, res) => {
   userId,
   course,
   provider_course_id,
+      validated_course_selection,
   layout,
   state,
   holes,
