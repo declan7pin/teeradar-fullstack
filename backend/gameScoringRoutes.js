@@ -656,6 +656,193 @@ router.get("/courses/directory", async (req, res) => {
 });
 
 // ============================================================
+// IMPORT AND VALIDATE SELECTED DIRECTORY COURSE
+// ============================================================
+
+router.post("/courses/:courseId/import", async (req, res) => {
+
+  try {
+
+    const userId = Number(req.user?.id);
+    const courseId = String(req.params.courseId || "").trim();
+
+    if (!validUserId(userId)) {
+      return res.status(401).json({
+        ok: false,
+        error: "unauthorised"
+      });
+    }
+
+    if (!courseId || courseId.length > 100) {
+      return res.status(400).json({
+        ok: false,
+        error: "invalid_course_id"
+      });
+    }
+
+    // Only allow imports of known Australian directory courses.
+
+    const directory = await db.query(`
+      SELECT
+        golfapi_course_id,
+        course_data_loaded
+
+      FROM golf_api_courses
+
+      WHERE golfapi_course_id = $1
+
+        AND UPPER(BTRIM(country))
+          IN ('AU', 'AUS', 'AUSTRALIA')
+
+      LIMIT 1
+    `, [courseId]);
+
+    if (!directory.rows.length) {
+      return res.status(404).json({
+        ok: false,
+        error: "course_not_in_directory"
+      });
+    }
+
+    const existing = directory.rows[0];
+
+    // Cached courses do not consume the user's import allowance.
+
+    if (existing.course_data_loaded !== true) {
+
+      const configured = String(
+        process.env.GOLF_API_USER_HOURLY_IMPORT_LIMIT ?? ""
+      ).trim();
+
+      const limit = configured
+        ? Number(configured)
+        : 5;
+
+      if (!Number.isSafeInteger(limit) || limit < 0) {
+        throw new Error("Invalid hourly import limit");
+      }
+
+      if (limit === 0) {
+        return res.status(429).json({
+          ok: false,
+          error: "user_course_import_limit"
+        });
+      }
+
+      const budget = await db.query(`
+        INSERT INTO golf_api_user_import_budget (
+          user_id,
+          hour_start,
+          attempts
+        )
+
+        VALUES (
+          $1,
+          date_trunc(
+            'hour',
+            NOW() AT TIME ZONE 'UTC'
+          ) AT TIME ZONE 'UTC',
+          1
+        )
+
+        ON CONFLICT (user_id, hour_start)
+
+        DO UPDATE SET
+          attempts =
+            golf_api_user_import_budget.attempts + 1
+
+        WHERE golf_api_user_import_budget.attempts < $2
+
+        RETURNING attempts
+
+      `, [userId, limit]);
+
+      if (!budget.rows.length) {
+        return res.status(429).json({
+          ok: false,
+          error: "user_course_import_limit",
+          message: "Your hourly course download limit has been reached."
+        });
+      }
+
+    }
+
+    // Reuse the existing cached GolfAPI loader.
+
+    const loaded = await getGameCourse(courseId, {
+      allowApiLoad: true
+    });
+
+    const course = loaded.course;
+
+    if (
+      !course ||
+      String(course.golfapi_course_id) !== courseId
+    ) {
+      throw new Error("Course identity mismatch");
+    }
+
+    // Validate pars, indexes, tees and ratings.
+
+    const layouts = getEligibleRoundLayouts(course);
+
+    return res.json({
+      ok: true,
+      source: loaded.source,
+
+      course: {
+        course_id: courseId,
+        club_id: String(course.golfapi_club_id),
+        club_name: course.club_name,
+        course_name: course.course_name,
+        num_holes: Number(course.num_holes),
+
+        course_data_loaded: true,
+
+        status: layouts.length
+          ? "ready"
+          : "unavailable",
+
+        has_gps: course.has_gps === true,
+
+        coordinates_loaded:
+          course.coordinates_loaded === true,
+
+        layouts
+      }
+    });
+
+  } catch (err) {
+
+    if (err.code === "course_import_in_progress") {
+      return res.status(409).json({
+        ok: false,
+        error: err.code,
+        message: err.message
+      });
+    }
+
+    if (err.code === "course_import_limit") {
+      return res.status(429).json({
+        ok: false,
+        error: err.code,
+        message: err.message
+      });
+    }
+
+    console.error("DIRECTORY COURSE IMPORT ERROR:", err);
+
+    return res.status(503).json({
+      ok: false,
+      error: "course_import_failed",
+      message: "Unable to download course data. Please try again later."
+    });
+
+  }
+
+});
+
+// ============================================================
 // GET COURSE AND AVAILABLE TEES
 // ============================================================
 
