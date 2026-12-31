@@ -1,6 +1,7 @@
 // backend/golfApiIo.js
 
 import db from "./db.js";
+import { randomUUID } from "node:crypto";
 
 const BASE_URL =
   "https://golfapi.io/api/v2.3";
@@ -28,6 +29,7 @@ async function golfApiGet(path) {
   const response = await fetch(
     `${BASE_URL}${path}`,
     {
+      signal: AbortSignal.timeout(25000),
       headers: {
         Authorization:
           `Bearer ${API_KEY}`,
@@ -1890,7 +1892,194 @@ async function saveFullCourse({
 // LOAD FULL COURSE + GPS
 // =========================================================
 
-export async function loadGolfApiCourse(
+// ============================================================
+// SHARED COURSE IMPORT PROTECTION
+// ============================================================
+
+const golfApiLoadsInFlight = new Map();
+
+function golfApiImportError(code, message) {
+  const error = new Error(message);
+  error.code = code;
+  return error;
+}
+
+function golfApiDailyImportLimit() {
+
+  const configured = String(
+    process.env.GOLF_API_DAILY_IMPORT_LIMIT ?? ""
+  ).trim();
+
+  if (!configured) return 25;
+
+  const limit = Number(configured);
+
+  if (!Number.isSafeInteger(limit) || limit < 0) {
+    throw new Error("Invalid GOLF_API_DAILY_IMPORT_LIMIT");
+  }
+
+  return limit;
+}
+
+function fullGolfApiCacheHit(course) {
+
+  return Boolean(
+    course?.course_data_loaded &&
+    (
+      !course.has_gps ||
+      course.coordinates_loaded
+    )
+  );
+}
+
+async function withGolfApiImportLease(id, operation) {
+
+  const token = randomUUID();
+
+  const lease = await db.query(`
+    INSERT INTO golf_api_import_leases (
+      course_id,
+      lease_token,
+      expires_at
+    )
+
+    VALUES (
+      $1,
+      $2,
+      NOW() + INTERVAL '5 minutes'
+    )
+
+    ON CONFLICT (course_id)
+    DO UPDATE SET
+      lease_token = EXCLUDED.lease_token,
+      expires_at = EXCLUDED.expires_at
+
+    WHERE golf_api_import_leases.expires_at <= NOW()
+
+    RETURNING course_id
+  `, [id, token]);
+
+  if (!lease.rows.length) {
+
+    const cached = await getCachedGolfApiCourse(id);
+
+    if (fullGolfApiCacheHit(cached)) {
+      return {
+        source: "cache",
+        course: cached
+      };
+    }
+
+    throw golfApiImportError(
+      "course_import_in_progress",
+      "This course is already being downloaded. Please try again shortly."
+    );
+  }
+
+  try {
+
+    const cached = await getCachedGolfApiCourse(id);
+
+    if (fullGolfApiCacheHit(cached)) {
+      return {
+        source: "cache",
+        course: cached
+      };
+    }
+
+    const limit = golfApiDailyImportLimit();
+
+    if (limit === 0) {
+      throw golfApiImportError(
+        "course_import_limit",
+        "New course downloads are temporarily unavailable."
+      );
+    }
+
+    const budget = await db.query(`
+      INSERT INTO golf_api_import_budget (
+        import_day,
+        attempts
+      )
+
+      VALUES (
+        (NOW() AT TIME ZONE 'UTC')::date,
+        1
+      )
+
+      ON CONFLICT (import_day)
+      DO UPDATE SET
+        attempts = golf_api_import_budget.attempts + 1
+
+      WHERE golf_api_import_budget.attempts < $1
+
+      RETURNING attempts
+    `, [limit]);
+
+    if (!budget.rows.length) {
+      throw golfApiImportError(
+        "course_import_limit",
+        "The daily course download limit has been reached. Please try again tomorrow."
+      );
+    }
+
+    return await operation();
+
+  } finally {
+
+    try {
+
+      await db.query(`
+        DELETE FROM golf_api_import_leases
+
+        WHERE course_id = $1
+          AND lease_token = $2
+      `, [id, token]);
+
+    } catch (err) {
+
+      console.warn(
+        "GolfAPI import lease release failed:",
+        err.message
+      );
+
+    }
+
+  }
+
+}
+
+export async function loadGolfApiCourse(courseId) {
+
+  const id = String(courseId ?? "").trim();
+
+  if (!id || id.length > 100) {
+    throw new Error("Invalid GolfAPI course ID");
+  }
+
+  const existing = golfApiLoadsInFlight.get(id);
+
+  if (existing) return existing;
+
+  const pending = loadGolfApiCourseOnce(id);
+
+  golfApiLoadsInFlight.set(id, pending);
+
+  try {
+
+    return await pending;
+
+  } finally {
+
+    if (golfApiLoadsInFlight.get(id) === pending) {
+      golfApiLoadsInFlight.delete(id);
+    }
+
+  }
+
+}
+
+async function loadGolfApiCourseOnce(
   courseId
 ) {
   await ensureGolfApiCacheSchema();
@@ -2044,6 +2233,8 @@ export async function loadGolfApiCourse(
     };
   }
 
+  return withGolfApiImportLease(id, async () => {
+
 
   // -------------------------------------------------------
   // 2. FETCH FULL COURSE DATA
@@ -2061,6 +2252,14 @@ export async function loadGolfApiCourse(
         id
       )}?measureUnit=m`
     );
+
+    if (
+  String(course?.courseID ?? "").trim() !== id
+) {
+  throw new Error(
+    "GolfAPI returned a different course ID"
+  );
+}
 
   const hasGps =
     toBooleanGps(
@@ -2167,14 +2366,16 @@ export async function loadGolfApiCourse(
     );
 
   return {
-    source:
-      "api",
+  source:
+    "api",
 
-    coordinatesLoaded,
+  coordinatesLoaded,
 
-    course:
-      saved,
-  };
+  course:
+    saved,
+};
+
+});
 }
 
 
