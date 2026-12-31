@@ -13580,6 +13580,90 @@ showCourseAutocomplete([
 let selectedValidatedClub = null;
 let selectedValidatedLayout = null;
 
+    // ============================================================
+// BUILD VALIDATED PLAYING ORDERS
+// ============================================================
+
+function buildValidatedPlayingOrders(club) {
+
+  const orders = [];
+
+  for (const course of club?.courses || []) {
+
+    const courseId = String(course.course_id || "").trim();
+
+    if (!courseId) continue;
+
+    const courseName = String(
+      course.course_name || ""
+    ).trim();
+
+    const parts = courseName
+      .split(/\s*\+\s*/)
+      .map(name => name.trim())
+      .filter(Boolean);
+
+    const namedNines = parts.length === 2;
+
+    const front = namedNines
+      ? parts[0]
+      : "Front 9";
+
+    const back = namedNines
+      ? parts[1]
+      : "Back 9";
+
+    for (const layout of course.layouts || []) {
+
+      const holes = Number(layout.holes);
+
+      if (![9, 18].includes(holes)) continue;
+
+      if (!Array.isArray(layout.tees)) continue;
+      if (!layout.tees.length) continue;
+
+      const nineLoop = layout.nine_loop || "front";
+
+      const singleNine =
+        Number(course.num_holes) === 9
+          ? "9 Holes"
+          : nineLoop === "back"
+            ? back
+            : front;
+
+      orders.push({
+
+        course_id: courseId,
+
+        course_name: courseName,
+
+        holes,
+
+        nine_loop: nineLoop,
+
+        first_nine:
+          holes === 9 ? singleNine : front,
+
+        second_nine:
+          holes === 18 ? back : null,
+
+        tees: layout.tees,
+
+        has_gps: course.has_gps === true,
+
+        coordinates_loaded:
+          course.coordinates_loaded === true
+
+      });
+
+    }
+
+  }
+
+  return orders;
+
+}
+
 function showValidatedClubAutocomplete(clubs, onSelect) {
 
   if (!courseAutoList) return;
