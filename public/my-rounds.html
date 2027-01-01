@@ -7583,6 +7583,41 @@ function roundCourseSnapshot() {
     null;
 }
 
+    function currentGreenGpsHole() {
+
+  const snapshot = roundCourseSnapshot();
+
+  const hole = snapshot?.hole_data?.[
+    premiumHoleIndex
+  ];
+
+  const mapped = Number(
+    hole?.gps_green_hole_number
+  );
+
+  if (Number.isInteger(mapped) && mapped > 0) {
+    return mapped;
+  }
+
+  const scorecardHole = Number(
+    hole?.course_hole_number
+  );
+
+  // Compatibility with existing Altone rounds
+  // created before the GPS mapping was introduced.
+
+  if (
+    String(snapshot?.provider_course_id) ===
+      "0121436053336411959" &&
+    scorecardHole >= 10 &&
+    scorecardHole <= 18
+  ) {
+    return scorecardHole - 9;
+  }
+
+  return teeAdminCurrentHole();
+}
+
 function teeAdminCurrentHole() {
 
   const local = Number(premiumHoleIndex) + 1;
@@ -7937,7 +7972,7 @@ const providerGreen = getCurrentProviderGreen();
 
 const hole = Number(
   providerGreen?.hole ??
-teeAdminCurrentHole()
+currentGreenGpsHole()
 );
 
 const point = greenAdminPendingPoint;
@@ -8691,15 +8726,37 @@ function getCurrentHoleGreenPoints(){
     premiumHoleIndex + 1;
 
   if (roundCourseSnapshot()) {
-    const n =
-      roundCourseSnapshot().hole_data?.[
-        premiumHoleIndex
-      ]?.course_hole_number;
 
-    return providerGpsGreens.find(
-      g => Number(g.hole) === Number(n)
-    ) || null;
+  const greenHole = currentGreenGpsHole();
+
+  const green = providerGpsGreens.find(
+    g => Number(g.hole) === greenHole
+  );
+
+  if (!green) return null;
+
+  // The second loop may use different tees.
+  // Do not substitute first-loop tee coordinates.
+
+  if (greenHole !== teeAdminCurrentHole()) {
+
+    return {
+      ...green,
+
+      teeFront: null,
+      teeBack: null,
+      frontTees: [],
+      backTees: [],
+
+      pois: (green.pois || []).filter(
+        p => ![11, 12].includes(Number(p.poi))
+      )
+    };
+
   }
+
+  return green;
+}
 
   let providerHoleNumber =
     localHoleNumber;
@@ -8870,7 +8927,7 @@ function getBestCurrentHoleGps() {
   const providerHole = Number(
     providerGreen?.hole ??
     providerGreen?.hole_number ??
-teeAdminCurrentHole()
+currentGreenGpsHole()
   );
 
   const correctedGreen =
@@ -11919,8 +11976,9 @@ if (directProviderId) {
       "The Grange Golf Club",
 
     course:
-      roundCourseSnapshot()?.course_name ||
-      "West Course",
+  roundCourseSnapshot()?.course_name ||
+  roundCourseSnapshot()?.club_name ||
+  "West Course",
 
     state: stateNameForGolfApi(roundState)
   }];
