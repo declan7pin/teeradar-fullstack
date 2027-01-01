@@ -5,7 +5,7 @@ import {
 } from "./golfApiQuota.js";
 
 // ============================================================
-// AUTOMATIC IMPORT CONFIGURATION
+// CONFIGURATION
 // ============================================================
 
 export const AUTOMATIC_STATES = Object.freeze([
@@ -19,10 +19,6 @@ export const STATE_MONTHLY_CALL_LIMIT = 10;
 
 const DEMAND_LOOKBACK_DAYS = 90;
 
-// ============================================================
-// STATE ALIASES
-// ============================================================
-
 const STATE_ALIASES = Object.freeze({
   WA: ["WA", "WESTERN AUSTRALIA"],
   VIC: ["VIC", "VICTORIA"],
@@ -31,7 +27,32 @@ const STATE_ALIASES = Object.freeze({
 });
 
 // ============================================================
-// SELECT COURSES REQUIRING DOWNLOAD
+// COURSE NAME NORMALISATION
+// ============================================================
+
+function normalisedNameSQL(column) {
+
+  return `
+    LOWER(
+      TRIM(
+        REGEXP_REPLACE(
+          REGEXP_REPLACE(
+            ${column},
+            '[(](9|18)[[:space:]]+holes?[^)]*[)]$',
+            '',
+            'i'
+          ),
+          '[[:space:]]+',
+          ' ',
+          'g'
+        )
+      )
+    )
+  `;
+}
+
+// ============================================================
+// SELECT AUTOMATIC IMPORT CANDIDATES
 // ============================================================
 
 export async function getAutomaticImportCandidates(
@@ -59,11 +80,40 @@ export async function getAutomaticImportCandidates(
   }
 
   const result = await db.query(`
-    WITH demand AS (
+
+    WITH analytics_names AS (
 
       SELECT
 
-        LOWER(TRIM(course_name)) AS course_key,
+        CASE
+          WHEN type = 'round_created'
+          THEN SPLIT_PART(course_name, ' - ', 1)
+          ELSE course_name
+        END AS base_name,
+
+        type,
+        n
+
+      FROM analytics_daily_summary
+
+      WHERE day >= CURRENT_DATE - $3::int
+
+        AND type IN (
+          'search_course',
+          'course_booking_click',
+          'round_created'
+        )
+
+        AND NULLIF(TRIM(course_name), '') IS NOT NULL
+
+    ),
+
+    demand AS (
+
+      SELECT
+
+        ${normalisedNameSQL("base_name")}
+          AS course_key,
 
         COALESCE(
           SUM(n) FILTER (
@@ -86,19 +136,9 @@ export async function getAutomaticImportCandidates(
           0
         ) AS rounds_created
 
-      FROM analytics_daily_summary
+      FROM analytics_names
 
-      WHERE day >= CURRENT_DATE - $3::int
-
-        AND type IN (
-          'search_course',
-          'course_booking_click',
-          'round_created'
-        )
-
-        AND NULLIF(TRIM(course_name), '') IS NOT NULL
-
-      GROUP BY LOWER(TRIM(course_name))
+      GROUP BY 1
 
     ),
 
@@ -118,6 +158,12 @@ export async function getAutomaticImportCandidates(
         c.course_data_loaded,
         c.coordinates_loaded,
 
+        COALESCE(
+          NULLIF(TRIM(c.golfapi_club_id), ''),
+          NULLIF(LOWER(TRIM(c.club_name)), ''),
+          c.golfapi_course_id
+        ) AS club_key,
+
         GREATEST(
           COALESCE(club.searches, 0),
           COALESCE(course.searches, 0)
@@ -136,24 +182,31 @@ export async function getAutomaticImportCandidates(
       FROM golf_api_courses AS c
 
       LEFT JOIN demand AS club
+
         ON club.course_key =
-          LOWER(TRIM(c.club_name))
+          ${normalisedNameSQL("c.club_name")}
 
       LEFT JOIN demand AS course
+
         ON course.course_key =
-          LOWER(TRIM(c.course_name))
+          ${normalisedNameSQL("c.course_name")}
 
       WHERE LOWER(TRIM(c.country)) = 'australia'
 
         AND UPPER(TRIM(c.state)) = ANY($1::text[])
 
         AND (
+
           c.course_data_loaded IS NOT TRUE
 
           OR (
+
             c.has_gps IS TRUE
+
             AND c.coordinates_loaded IS NOT TRUE
+
           )
+
         )
 
         AND NOT EXISTS (
@@ -169,17 +222,53 @@ export async function getAutomaticImportCandidates(
 
         )
 
+    ),
+
+    scored AS (
+
+      SELECT *,
+
+        (
+          searches
+          + booking_clicks * 5
+          + rounds_created * 10
+        ) AS priority_score
+
+      FROM candidates
+
+    ),
+
+    ranked AS (
+
+      SELECT *,
+
+        ROW_NUMBER() OVER (
+
+          PARTITION BY club_key
+
+          ORDER BY
+
+            CASE
+              WHEN course_data_loaded IS TRUE
+                THEN 0
+              ELSE 1
+            END,
+
+            priority_score DESC,
+
+            course_name ASC NULLS LAST,
+
+            golfapi_course_id ASC
+
+        ) AS club_layout_rank
+
+      FROM scored
+
     )
 
-    SELECT *,
+    SELECT *
 
-      (
-        searches
-        + booking_clicks * 5
-        + rounds_created * 10
-      ) AS priority_score
-
-    FROM candidates
+    FROM ranked
 
     ORDER BY
 
@@ -188,6 +277,8 @@ export async function getAutomaticImportCandidates(
           THEN 0
         ELSE 1
       END,
+
+      club_layout_rank ASC,
 
       priority_score DESC,
 
