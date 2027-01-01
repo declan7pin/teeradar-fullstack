@@ -17193,28 +17193,33 @@ if (!premiumScoreEditBusy) {
       `${currentRoundId}:${holeNumber}:${playerNumber}:putts`;
 
     if (
-      strokesWheel &&
-      !premiumFailedScoreSaves.has(strokesSaveKey) &&
-      strokes !== null &&
-      strokes !== undefined &&
-      Number.isInteger(Number(strokes)) &&
-      Number(strokes) >= 1
-    ) {
-      strokesWheel.value =
-        String(Math.min(Number(strokes), 11));
-    }
+  strokesWheel &&
+  !premiumFailedScoreSaves.has(strokesSaveKey)
+) {
+  strokesWheel.value =
+    strokes !== null &&
+    strokes !== undefined &&
+    strokes !== "" &&
+    Number.isInteger(Number(strokes)) &&
+    Number(strokes) >= 1
+      ? String(Math.min(Number(strokes), 11))
+      : "";
+}
 
     if (
-      puttsWheel &&
-      !premiumFailedScoreSaves.has(puttsSaveKey) &&
-      putts !== null &&
-      putts !== undefined &&
-      Number.isInteger(Number(putts)) &&
-      Number(putts) >= 0 &&
-      Number(putts) <= 10
-    ) {
-      puttsWheel.value = String(putts);
-    }
+  puttsWheel &&
+  !premiumFailedScoreSaves.has(puttsSaveKey)
+) {
+  puttsWheel.value =
+    putts !== null &&
+    putts !== undefined &&
+    putts !== "" &&
+    Number.isInteger(Number(putts)) &&
+    Number(putts) >= 0 &&
+    Number(putts) <= 10
+      ? String(putts)
+      : "";
+}
   }
 }
 
@@ -19055,7 +19060,7 @@ scoreBody.querySelectorAll("input").forEach((inp) => {
 
   let saveQueue = Promise.resolve();
 
-  inp.addEventListener("input", () => {
+  inp.addEventListener("change", () => {
 
     if (!isLoggedIn() || !currentRoundId) {
       return;
@@ -19065,18 +19070,20 @@ scoreBody.querySelectorAll("input").forEach((inp) => {
     const playerNumber = Number(inp.dataset.player);
     const rawValue = inp.value.trim();
 
-    if (rawValue === "") {
-      return;
-    }
+    const value =
+  rawValue === ""
+    ? null
+    : Number(rawValue);
 
-    const value = Number(rawValue);
-
-    if (
-      !Number.isInteger(value) ||
-      value < (field === "strokes" ? 1 : 0)
-    ) {
-      return;
-    }
+if (
+  value !== null &&
+  (
+    !Number.isInteger(value) ||
+    value < (field === "strokes" ? 1 : 0)
+  )
+) {
+  return;
+}
 
     const roundId = currentRoundId;
 
