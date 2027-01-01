@@ -554,7 +554,8 @@ router.get("/courses/directory", async (req, res) => {
       if (loaded) {
         try {
           eligible = getEligibleRoundLayouts(course, {
-  includeStrokeOnly: true
+  includeStrokeOnly: true,
+  includeReverseOrder: true
 });
         } catch (err) {
           console.warn(
@@ -565,9 +566,21 @@ router.get("/courses/directory", async (req, res) => {
         }
       }
 
-      const expected = holes === 18
+     const namedNines = String(course.course_name || "")
+  .split("+")
+  .map(name => name.trim())
+  .filter(Boolean);
+
+const expected = holes === 18
   ? [
       { holes: 18, nine_loop: "front" },
+
+      ...(
+        namedNines.length !== 2
+          ? [{ holes: 18, nine_loop: "back" }]
+          : []
+      ),
+
       { holes: 9, nine_loop: "front" },
       { holes: 9, nine_loop: "back" }
     ]
@@ -789,7 +802,8 @@ router.post("/courses/:courseId/import", async (req, res) => {
     // Validate pars, indexes, tees and ratings.
 
    const layouts = getEligibleRoundLayouts(course, {
-  includeStrokeOnly: true
+  includeStrokeOnly: true,
+  includeReverseOrder: true
 });
 
     return res.json({
@@ -1625,6 +1639,8 @@ rules_version: GAME_RULES_VERSION,
           Number(holes) === 9
             ? nine_loop
             : null,
+        playing_order:
+  courseSnapshot?.playing_order ?? null,
 
         individual_scoring:
           definition.individualScoring,
