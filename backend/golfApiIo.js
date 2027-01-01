@@ -3,6 +3,11 @@
 import db from "./db.js";
 import { randomUUID } from "node:crypto";
 
+import {
+  reserveGolfApiRequest,
+  updateGolfApiProviderRemaining
+} from "./golfApiQuota.js";
+
 const BASE_URL =
   "https://golfapi.io/api/v2.3";
 
@@ -23,13 +28,55 @@ function requireKey() {
 }
 
 
-async function golfApiGet(path) {
+// ============================================================
+// GOLFAPI MONTHLY QUOTA SWITCH
+// ============================================================
+
+function golfApiMonthlyQuotaEnabled() {
+  return String(
+    process.env.GOLF_API_MONTHLY_QUOTA_ENABLED || ""
+  ).trim().toLowerCase() === "true";
+}
+
+// ============================================================
+// PROTECTED GOLFAPI REQUEST
+// ============================================================
+
+async function golfApiGet(
+  path,
+  {
+    automatic = false,
+    state = null
+  } = {}
+) {
+
   requireKey();
+
+  let reservation = null;
+
+  // ----------------------------------------------------------
+  // RESERVE ONE API CALL BEFORE CONTACTING GOLFAPI
+  // ----------------------------------------------------------
+
+  if (golfApiMonthlyQuotaEnabled()) {
+
+    reservation = await reserveGolfApiRequest({
+      automatic,
+      state,
+      calls: 1
+    });
+
+  }
+
+  // ----------------------------------------------------------
+  // CONTACT GOLFAPI
+  // ----------------------------------------------------------
 
   const response = await fetch(
     `${BASE_URL}${path}`,
     {
       signal: AbortSignal.timeout(25000),
+
       headers: {
         Authorization:
           `Bearer ${API_KEY}`,
@@ -59,13 +106,27 @@ async function golfApiGet(path) {
     );
   }
 
+  // ----------------------------------------------------------
+  // RECONCILE PROVIDER REMAINING ALLOWANCE
+  // ----------------------------------------------------------
+
   if (
     json?.apiRequestsLeft !== undefined
   ) {
+
     console.log(
       "GolfAPI.io calls remaining:",
       json.apiRequestsLeft
     );
+
+    if (reservation) {
+
+      await updateGolfApiProviderRemaining(
+        json.apiRequestsLeft,
+        reservation.billing_period_start
+      );
+
+    }
   }
 
   return json;
