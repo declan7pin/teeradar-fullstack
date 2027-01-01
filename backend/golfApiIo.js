@@ -4,6 +4,7 @@ import db from "./db.js";
 import { randomUUID } from "node:crypto";
 
 import {
+  normaliseGolfApiState,
   reserveGolfApiRequest,
   updateGolfApiProviderRemaining
 } from "./golfApiQuota.js";
@@ -52,7 +53,16 @@ async function golfApiGet(
 
   requireKey();
 
-  let reservation = null;
+if (
+  automatic &&
+  !golfApiMonthlyQuotaEnabled()
+) {
+  throw new Error(
+    "Automatic GolfAPI downloads require monthly quota enforcement"
+  );
+}
+
+let reservation = null;
 
   // ----------------------------------------------------------
   // RESERVE ONE API CALL BEFORE CONTACTING GOLFAPI
@@ -1720,6 +1730,7 @@ if (
 async function saveFullCourse({
   course,
   coordinates,
+  coordinatesLoaded = false,
 }) {
   const courseId =
     course?.courseID;
@@ -1964,11 +1975,11 @@ async function saveFullCourse({
           : []
       ),
 
-      toNullableNumber(
+            toNullableNumber(
         course?.timestampUpdated
       ),
 
-      hasGps,
+      hasGps && coordinatesLoaded,
     ]
   );
 }
@@ -2134,30 +2145,167 @@ async function withGolfApiImportLease(id, operation) {
   }
 
 }
+// ============================================================
+// CONVERT CACHED COURSE TO PROVIDER FORMAT
+// ============================================================
 
-export async function loadGolfApiCourse(courseId) {
+function cachedCourseToProvider(course) {
 
-  const id = String(courseId ?? "").trim();
+  return {
+    courseID: course.golfapi_course_id,
+    clubID: course.golfapi_club_id,
+
+    clubName: course.club_name,
+    courseName: course.course_name,
+
+    city: course.city,
+    state: course.state,
+    country: course.country,
+    address: course.address,
+
+    numHoles: course.num_holes,
+    hasGPS: course.has_gps,
+
+    latitude: course.latitude,
+    longitude: course.longitude,
+
+    measure: course.measure,
+
+    parsMen: course.pars_men || [],
+    indexesMen: course.indexes_men || [],
+
+    parsWomen: course.pars_women || [],
+    indexesWomen: course.indexes_women || [],
+
+    tees: course.tees || []
+  };
+
+}
+
+// ============================================================
+// LOAD GOLFAPI COURSE
+// ============================================================
+
+export async function loadGolfApiCourse(
+  courseId,
+  {
+    automatic = false,
+    state = null
+  } = {}
+) {
+
+  const id =
+    String(courseId ?? "").trim();
 
   if (!id || id.length > 100) {
-    throw new Error("Invalid GolfAPI course ID");
+    throw new Error(
+      "Invalid GolfAPI course ID"
+    );
   }
 
-  const existing = golfApiLoadsInFlight.get(id);
+  const options = {
+    automatic,
+    state: normaliseGolfApiState(state)
+  };
 
-  if (existing) return existing;
+  // ----------------------------------------------------------
+  // AUTOMATIC IMPORT SAFETY CHECK
+  // ----------------------------------------------------------
 
-  const pending = loadGolfApiCourseOnce(id);
+  if (
+    automatic &&
+    !golfApiMonthlyQuotaEnabled()
+  ) {
+    throw new Error(
+      "Automatic GolfAPI downloads require monthly quota enforcement"
+    );
+  }
 
-  golfApiLoadsInFlight.set(id, pending);
+  if (
+    automatic &&
+    !["WA", "VIC", "NSW", "QLD"].includes(
+      options.state
+    )
+  ) {
+    throw golfApiImportError(
+      "golf_api_invalid_state",
+      "Invalid automatic import state"
+    );
+  }
+
+  // ----------------------------------------------------------
+  // PREVENT DUPLICATE SIMULTANEOUS DOWNLOADS
+  // ----------------------------------------------------------
+
+  const existing =
+    golfApiLoadsInFlight.get(id);
+
+  if (existing) {
+
+    if (
+      automatic ||
+      !existing.automatic
+    ) {
+      return existing.promise;
+    }
+
+    // A golfer must not inherit an automatic-only
+    // quota rejection.
+
+    try {
+
+      return await existing.promise;
+
+    } catch (err) {
+
+      const automaticQuotaErrors = [
+        "golf_api_state_limit",
+        "golf_api_automatic_limit",
+        "golf_api_reserved_limit"
+      ];
+
+      if (
+        !automaticQuotaErrors.includes(err.code)
+      ) {
+        throw err;
+      }
+
+      if (
+        golfApiLoadsInFlight.get(id) === existing
+      ) {
+        golfApiLoadsInFlight.delete(id);
+      }
+
+      // Retry as a normal user-triggered download.
+
+      return loadGolfApiCourse(id);
+
+    }
+
+  }
+
+  const entry = {
+    automatic,
+    promise: loadGolfApiCourseOnce(
+      id,
+      options
+    )
+  };
+
+  golfApiLoadsInFlight.set(
+    id,
+    entry
+  );
 
   try {
 
-    return await pending;
+    return await entry.promise;
 
   } finally {
 
-    if (golfApiLoadsInFlight.get(id) === pending) {
+    if (
+      golfApiLoadsInFlight.get(id) === entry
+    ) {
       golfApiLoadsInFlight.delete(id);
     }
 
@@ -2165,303 +2313,254 @@ export async function loadGolfApiCourse(courseId) {
 
 }
 
+// ============================================================
+// EXECUTE COURSE DOWNLOAD
+// ============================================================
+
 async function loadGolfApiCourseOnce(
-  courseId
+  id,
+  options
 ) {
-  await ensureGolfApiCacheSchema();
 
-  /*
-   * IMPORTANT:
-   * Keep this ID as a string.
-   *
-   * GolfAPI IDs may start with zero.
-   */
-  const id =
-    String(
-      courseId
-    ).trim();
-
-  if (!id) {
-    throw new Error(
-      "GolfAPI course ID is required"
-    );
-  }
-
-
-  // -------------------------------------------------------
-  // 1. CHECK TEERADAR DATABASE FIRST
-  // -------------------------------------------------------
+  // ----------------------------------------------------------
+  // CHECK EXISTING DATABASE CACHE
+  // ----------------------------------------------------------
 
   const cached =
-    await getCachedGolfApiCourse(
-      id
-    );
+    await getCachedGolfApiCourse(id);
+
+  // Confirm automatic imports match their allocated state.
 
   if (
-    cached
-      ?.course_data_loaded &&
+    options.automatic &&
     (
-      !cached.has_gps ||
-      cached
-        .coordinates_loaded
+      String(cached?.country || "")
+        .trim()
+        .toLowerCase() !== "australia"
+
+      ||
+
+      normaliseGolfApiState(
+        cached?.state
+      ) !== options.state
     )
   ) {
-    console.log(
-      `✅ GolfAPI full cache hit: ${cached.course_name}`
+
+    throw golfApiImportError(
+      "golf_api_invalid_state",
+      "Course does not match automatic import state"
     );
 
+  }
 
-    // -----------------------------------------------------
-    // BACKFILL ANALYTICS / APPROVED COURSE DATA
-    //
-    // This is what fixes existing cached courses such as
-    // Gosnells.
-    //
-    // No GolfAPI request is made here.
-    // -----------------------------------------------------
+  // ----------------------------------------------------------
+  // FULL CACHE HIT — ZERO API CALLS
+  // ----------------------------------------------------------
+
+  if (fullGolfApiCacheHit(cached)) {
+
+    console.log(
+      "GolfAPI full cache hit:",
+      cached.club_name,
+      cached.course_name
+    );
 
     await syncGolfApiToScorecardCourses({
-      course: {
-        courseID:
-          cached
-            .golfapi_course_id,
-
-        clubID:
-          cached
-            .golfapi_club_id,
-
-        clubName:
-          cached
-            .club_name,
-
-        courseName:
-          cached
-            .course_name,
-
-        city:
-          cached.city,
-
-        state:
-          cached.state,
-
-        country:
-          cached.country,
-
-        address:
-          cached.address,
-
-        numHoles:
-          cached
-            .num_holes,
-
-        hasGPS:
-          cached.has_gps,
-
-        latitude:
-          cached.latitude,
-
-        longitude:
-          cached.longitude,
-
-        measure:
-          cached.measure,
-
-        parsMen:
-          Array.isArray(
-            cached.pars_men
-          )
-            ? cached.pars_men
-            : [],
-
-        indexesMen:
-          Array.isArray(
-            cached.indexes_men
-          )
-            ? cached.indexes_men
-            : [],
-
-        parsWomen:
-          Array.isArray(
-            cached.pars_women
-          )
-            ? cached.pars_women
-            : [],
-
-        indexesWomen:
-          Array.isArray(
-            cached.indexes_women
-          )
-            ? cached.indexes_women
-            : [],
-
-        tees:
-          Array.isArray(
-            cached.tees
-          )
-            ? cached.tees
-            : [],
-      },
-
-      coordinates:
-        Array.isArray(
-          cached.coordinates
-        )
-          ? cached.coordinates
-          : [],
+      course: cachedCourseToProvider(cached),
+      coordinates: cached.coordinates || []
     });
 
     return {
-      source:
-        "cache",
-
-      course:
-        cached,
+      source: "cache",
+      course: cached
     };
+
   }
 
-  return withGolfApiImportLease(id, async () => {
+  // ----------------------------------------------------------
+  // ACQUIRE EXISTING DATABASE IMPORT LEASE
+  // ----------------------------------------------------------
 
+  return withGolfApiImportLease(
+    id,
+    async () => {
 
-  // -------------------------------------------------------
-  // 2. FETCH FULL COURSE DATA
-  //
-  // Costs 1 API call.
-  // -------------------------------------------------------
+      let saved =
+        await getCachedGolfApiCourse(id);
 
-  console.log(
-    `🌐 GolfAPI.io course fetch: ${id}`
-  );
+      // Another request may have completed the download.
 
-  const course =
-    await golfApiGet(
-      `/courses/${encodeURIComponent(
-        id
-      )}?measureUnit=m`
-    );
+      if (fullGolfApiCacheHit(saved)) {
 
-    if (
-  String(course?.courseID ?? "").trim() !== id
-) {
-  throw new Error(
-    "GolfAPI returned a different course ID"
-  );
-}
+        return {
+          source: "cache",
+          course: saved
+        };
 
-  const hasGps =
-    toBooleanGps(
-      course?.hasGPS
-    );
+      }
 
+      // ======================================================
+      // STAGE 1 — DOWNLOAD COURSE DETAILS
+      //
+      // Costs one API call.
+      // Skip if course details are already downloaded.
+      // ======================================================
 
-  // -------------------------------------------------------
-  // 3. FETCH GPS COORDINATES
-  //
-  // Only if GolfAPI says GPS exists.
-  //
-  // Costs 1 API call.
-  // -------------------------------------------------------
+      if (!saved?.course_data_loaded) {
 
-  let coordinates =
-    [];
+        console.log(
+          "GolfAPI course download:",
+          {
+            id,
+            automatic: options.automatic,
+            state: options.state
+          }
+        );
 
-  let coordinatesLoaded =
-    false;
+        const course =
+          await golfApiGet(
+            `/courses/${encodeURIComponent(id)}?measureUnit=m`,
+            options
+          );
 
-  if (hasGps) {
-    console.log(
-      `🌐 GolfAPI.io coordinate fetch: ${id}`
-    );
+        if (
+          String(course?.courseID ?? "")
+            .trim() !== id
+        ) {
 
-    const coordinateJson =
-      await golfApiGet(
-        `/coordinates/${encodeURIComponent(
+          throw new Error(
+            "GolfAPI returned a different course ID"
+          );
+
+        }
+
+        // Save course information immediately.
+        // GPS is downloaded separately.
+
+        await saveFullCourse({
+          course,
+          coordinates: [],
+          coordinatesLoaded: false
+        });
+
+        saved =
+          await getCachedGolfApiCourse(id);
+
+        await syncGolfApiToScorecardCourses({
+          course,
+          coordinates: []
+        });
+
+        console.log(
+          "GolfAPI course details saved:",
           id
-        )}`
-      );
+        );
 
-    coordinates =
-      Array.isArray(
-        coordinateJson
-          ?.coordinates
-      )
-        ? coordinateJson
-            .coordinates
-        : [];
+      }
 
-    coordinatesLoaded =
-      true;
-  }
+      // ======================================================
+      // STAGE 2 — DOWNLOAD MISSING GPS COORDINATES
+      //
+      // Costs one API call.
+      // Existing course details are retained if this fails.
+      // ======================================================
 
+      if (
+        saved.has_gps &&
+        !saved.coordinates_loaded
+      ) {
 
-  // -------------------------------------------------------
-  // 4. SAVE EVERYTHING PERMANENTLY
-  // -------------------------------------------------------
+        console.log(
+          "GolfAPI GPS download:",
+          {
+            id,
+            automatic: options.automatic,
+            state: options.state
+          }
+        );
 
-  await saveFullCourse({
-    course,
-    coordinates,
-  });
+        const json =
+          await golfApiGet(
+            `/coordinates/${encodeURIComponent(id)}`,
+            options
+          );
 
-  /*
-   * Also populate/update TeeRadar's approved course table.
-   */
-  await syncGolfApiToScorecardCourses({
-    course,
-    coordinates,
-  });
+        if (
+          !Array.isArray(json?.coordinates) ||
+          !json.coordinates.length
+        ) {
 
+          throw new Error(
+            "GolfAPI returned no GPS coordinates; course details retained"
+          );
 
-  /*
-   * If GPS didn't exist, explicitly leave coordinate cache
-   * marked false for an existing lightweight search row.
-   */
-  if (
-    !hasGps &&
-    cached
-      ?.golfapi_course_id
-  ) {
-    await db.query(
-      `
-      UPDATE golf_api_courses
+        }
 
-      SET
-        coordinates_loaded =
-          FALSE,
+        if (
+          json.courseID != null &&
+          String(json.courseID).trim() !== id
+        ) {
 
-        updated_at =
-          NOW()
+          throw new Error(
+            "GolfAPI returned coordinates for a different course ID"
+          );
 
-      WHERE
-        golfapi_course_id =
-          $1
-      `,
-      [
-        id,
-      ]
-    );
-  }
+        }
 
+        // Only update the provider GPS cache.
+        // Do not overwrite existing course details.
 
-  // -------------------------------------------------------
-  // 5. RETURN PERMANENT SAVED VERSION
-  // -------------------------------------------------------
+        await db.query(`
+          UPDATE golf_api_courses
 
-  const saved =
-    await getCachedGolfApiCourse(
-      id
-    );
+          SET
+            coordinates = $2::jsonb,
 
-  return {
-  source:
-    "api",
+            coordinates_loaded = TRUE,
 
-  coordinatesLoaded,
+            updated_at = NOW()
 
-  course:
-    saved,
-};
+          WHERE golfapi_course_id = $1
 
-});
+        `, [
+          id,
+          JSON.stringify(json.coordinates)
+        ]);
+
+        saved =
+          await getCachedGolfApiCourse(id);
+
+        await syncGolfApiToScorecardCourses({
+          course: cachedCourseToProvider(saved),
+          coordinates: saved.coordinates
+        });
+
+        console.log(
+          "GolfAPI GPS coordinates saved:",
+          {
+            id,
+            coordinates: json.coordinates.length
+          }
+        );
+
+      }
+
+      // ======================================================
+      // RETURN PERMANENTLY SAVED COURSE
+      // ======================================================
+
+      return {
+        source: "api",
+
+        coordinatesLoaded:
+          Boolean(saved.coordinates_loaded),
+
+        course: saved
+      };
+
+    }
+  );
+
 }
 
 
