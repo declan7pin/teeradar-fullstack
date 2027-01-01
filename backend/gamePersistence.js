@@ -11,6 +11,33 @@ import {
   validateStrokeIndexes,
 } from "./gameScoring.js";
 
+function persistedGameLayout(course) {
+
+  const name = String(
+    course.course_name || ""
+  ).trim();
+
+  const names = name.split("+")
+    .map(part => part.trim())
+    .filter(Boolean);
+
+  if (
+    Number(course.holes) !== 18 ||
+    names.length === 2
+  ) {
+    return name || null;
+  }
+
+  const order =
+    course.playing_order === "back_then_front"
+      ? "Back 9 / Front 9"
+      : "Front 9 / Back 9";
+
+  return [name, order]
+    .filter(Boolean)
+    .join(" — ");
+}
+
 // ============================================================
 // VALIDATE GAME CONFIGURATION
 // ============================================================
@@ -53,6 +80,26 @@ function validatePersistableSetup(ownerId, preview) {
     );
   }
 
+  const expectedCourseHoles = Array.from(
+  { length: game.holes },
+  (_, i) => {
+
+    if (
+      game.holes === 18 &&
+      game.playing_order === "back_then_front"
+    ) {
+      return ((i + 9) % 18) + 1;
+    }
+
+    return i + 1 + (
+      game.holes === 9 &&
+      game.nine_loop === "back"
+        ? 9
+        : 0
+    );
+  }
+);
+
   function checkCourse(snapshot) {
 
     if (
@@ -63,6 +110,20 @@ function validatePersistableSetup(ownerId, preview) {
       snapshot.provider_course_id !== course?.provider_course_id ||
       snapshot.holes !== game.holes ||
       snapshot.nine_loop !== game.nine_loop ||
+      (snapshot.playing_order ?? null) !==
+  (course?.playing_order ?? null) ||
+
+(snapshot.playing_order ?? null) !==
+  (game.playing_order ?? null) ||
+      !Array.isArray(snapshot.hole_data) ||
+
+snapshot.hole_data.length !== game.holes ||
+
+snapshot.hole_data.some((hole, i) =>
+  Number(hole?.hole_number) !== i + 1 ||
+  Number(hole?.course_hole_number) !==
+    expectedCourseHoles[i]
+) ||
       !Array.isArray(snapshot.pars) ||
       snapshot.pars.length !== game.holes ||
       snapshot.pars.some(
@@ -432,11 +493,11 @@ export async function testGamePersistence({
         ownerId,
 
         course.club_name ||
-        course.course_name,
+course.course_name,
 
-        course.course_name,
+persistedGameLayout(course),
 
-        game.holes,
+game.holes,
 
         course.nine_loop,
 
@@ -785,7 +846,7 @@ export async function createGameRound({
       [
         ownerId,
         courseName,
-        course.course_name || null,
+        persistedGameLayout(course),
         stateCode,
         game.holes,
         course.nine_loop,
