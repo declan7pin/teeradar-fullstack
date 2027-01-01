@@ -485,6 +485,19 @@ export function buildGameCourseSnapshot({
     hole_data: selectedPars.map((par, index) => {
 
   const physicalHole = start + index + 1;
+      // Verified repeat-nine courses.
+// Keep scorecard holes and physical greens separate.
+
+const repeatsPhysicalNine =
+  String(course.golfapi_course_id) ===
+  "0121436053336411959";
+
+const gpsGreenHole =
+  repeatsPhysicalNine &&
+  physicalHole >= 10 &&
+  physicalHole <= 18
+    ? physicalHole - 9
+    : physicalHole;
 
   const distance = validNumber(
     tee[`length${physicalHole}`]
@@ -493,6 +506,7 @@ export function buildGameCourseSnapshot({
   return {
     hole_number: index + 1,
     course_hole_number: physicalHole,
+    gps_green_hole_number: gpsGreenHole,
     par,
     stroke_index: selectedIndexes[index],
     original_stroke_index: originalIndexes[index],
