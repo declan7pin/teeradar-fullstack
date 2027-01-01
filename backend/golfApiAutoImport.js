@@ -17,6 +17,8 @@ export const AUTOMATIC_STATES = Object.freeze([
 
 export const STATE_MONTHLY_CALL_LIMIT = 10;
 
+const DEMAND_LOOKBACK_DAYS = 90;
+
 // ============================================================
 // STATE ALIASES
 // ============================================================
@@ -57,41 +59,127 @@ export async function getAutomaticImportCandidates(
   }
 
   const result = await db.query(`
-    SELECT
-      golfapi_course_id,
-      golfapi_club_id,
-      club_name,
-      course_name,
-      city,
-      state,
-      country,
-      num_holes,
-      has_gps,
-      course_data_loaded,
-      coordinates_loaded
+    WITH demand AS (
 
-    FROM golf_api_courses
+      SELECT
 
-    WHERE LOWER(TRIM(country)) = 'australia'
+        LOWER(TRIM(course_name)) AS course_key,
 
-      AND UPPER(TRIM(state)) = ANY($1::text[])
+        COALESCE(
+          SUM(n) FILTER (
+            WHERE type = 'search_course'
+          ),
+          0
+        ) AS searches,
 
-      AND (
-        course_data_loaded IS NOT TRUE
+        COALESCE(
+          SUM(n) FILTER (
+            WHERE type = 'course_booking_click'
+          ),
+          0
+        ) AS booking_clicks,
 
-        OR (
-          has_gps IS TRUE
-          AND coordinates_loaded IS NOT TRUE
+        COALESCE(
+          SUM(n) FILTER (
+            WHERE type = 'round_created'
+          ),
+          0
+        ) AS rounds_created
+
+      FROM analytics_daily_summary
+
+      WHERE day >= CURRENT_DATE - $3::int
+
+        AND type IN (
+          'search_course',
+          'course_booking_click',
+          'round_created'
         )
-      )
 
-      AND NOT EXISTS (
-        SELECT 1
-        FROM golf_api_import_leases AS lease
-        WHERE lease.course_id =
-          golf_api_courses.golfapi_course_id
-          AND lease.expires_at > NOW()
-      )
+        AND NULLIF(TRIM(course_name), '') IS NOT NULL
+
+      GROUP BY LOWER(TRIM(course_name))
+
+    ),
+
+    candidates AS (
+
+      SELECT
+
+        c.golfapi_course_id,
+        c.golfapi_club_id,
+        c.club_name,
+        c.course_name,
+        c.city,
+        c.state,
+        c.country,
+        c.num_holes,
+        c.has_gps,
+        c.course_data_loaded,
+        c.coordinates_loaded,
+
+        GREATEST(
+          COALESCE(club.searches, 0),
+          COALESCE(course.searches, 0)
+        ) AS searches,
+
+        GREATEST(
+          COALESCE(club.booking_clicks, 0),
+          COALESCE(course.booking_clicks, 0)
+        ) AS booking_clicks,
+
+        GREATEST(
+          COALESCE(club.rounds_created, 0),
+          COALESCE(course.rounds_created, 0)
+        ) AS rounds_created
+
+      FROM golf_api_courses AS c
+
+      LEFT JOIN demand AS club
+        ON club.course_key =
+          LOWER(TRIM(c.club_name))
+
+      LEFT JOIN demand AS course
+        ON course.course_key =
+          LOWER(TRIM(c.course_name))
+
+      WHERE LOWER(TRIM(c.country)) = 'australia'
+
+        AND UPPER(TRIM(c.state)) = ANY($1::text[])
+
+        AND (
+          c.course_data_loaded IS NOT TRUE
+
+          OR (
+            c.has_gps IS TRUE
+            AND c.coordinates_loaded IS NOT TRUE
+          )
+        )
+
+        AND NOT EXISTS (
+
+          SELECT 1
+
+          FROM golf_api_import_leases AS lease
+
+          WHERE lease.course_id =
+            c.golfapi_course_id
+
+            AND lease.expires_at > NOW()
+
+        )
+
+    )
+
+    SELECT *,
+
+      (
+        searches
+        + booking_clicks * 5
+        + rounds_created * 10
+      ) AS priority_score
+
+    FROM candidates
 
     ORDER BY
 
@@ -101,14 +189,20 @@ export async function getAutomaticImportCandidates(
         ELSE 1
       END,
 
+      priority_score DESC,
+
       club_name ASC NULLS LAST,
+
       course_name ASC NULLS LAST,
+
       golfapi_course_id ASC
 
     LIMIT $2
+
   `, [
     STATE_ALIASES[normalisedState],
-    limit
+    limit,
+    DEMAND_LOOKBACK_DAYS
   ]);
 
   return result.rows;
