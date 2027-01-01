@@ -13895,20 +13895,16 @@ async function searchValidatedRoundClubs(query, state) {
 
 }
 
-    const validatedCoursePreviewEnabled = (() => {
-  try {
-    return sessionStorage.getItem(
-      "teeradar_validated_course_preview"
-    ) === "1";
-  } catch {
-    return false;
-  }
-})();
+    const validatedCoursePreviewEnabled = true;
 
 let selectedValidatedTee = null;
 
 function validatedCourseSetupActive() {
-  return validatedCoursePreviewEnabled && !currentRoundId;
+  return (
+    validatedCoursePreviewEnabled &&
+    isLoggedIn() &&
+    !currentRoundId
+  );
 }
 
 // ============================================================
