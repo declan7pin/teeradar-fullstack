@@ -2,6 +2,19 @@
 import db from "./db.js";
 
 // ============================================================
+// GOLFAPI QUOTA CONFIGURATION
+// ============================================================
+
+const AUTOMATIC_STATES = [
+  "WA",
+  "VIC",
+  "NSW",
+  "QLD"
+];
+
+const STATE_MONTHLY_LIMIT = 10;
+
+// ============================================================
 // GOLFAPI MONTHLY QUOTA
 // ============================================================
 
@@ -33,7 +46,8 @@ export async function getGolfApiMonthlyBudget() {
 // ============================================================
 
 export async function updateGolfApiProviderRemaining(
-  remaining
+  remaining,
+  billingPeriodStart
 ) {
   if (
     remaining === null ||
@@ -49,6 +63,12 @@ export async function updateGolfApiProviderRemaining(
     return;
   }
 
+  if (!billingPeriodStart) {
+    throw new Error(
+      "GolfAPI billing period is required"
+    );
+  }
+
   await db.query(`
     UPDATE golf_api_monthly_budget
     SET
@@ -61,9 +81,8 @@ export async function updateGolfApiProviderRemaining(
         monthly_limit - $1
       ),
       updated_at = NOW()
-    WHERE billing_period_start <= NOW()
-      AND billing_period_end > NOW()
-  `, [value]);
+    WHERE billing_period_start = $2
+  `, [value, billingPeriodStart]);
 }
 
 // ============================================================
@@ -98,12 +117,23 @@ export function normaliseGolfApiState(state) {
 }
 
 // ============================================================
-// ATOMIC MONTHLY API REQUEST RESERVATION
+// QUOTA ERROR HELPER
+// ============================================================
+
+function quotaError(code, message) {
+  const error = new Error(message);
+  error.code = code;
+  return error;
+}
+
+// ============================================================
+// ATOMIC MONTHLY AND STATE API REQUEST RESERVATION
 // ============================================================
 
 export async function reserveGolfApiRequest({
   automatic = false,
-  state = null
+  state = null,
+  calls = 1
 } = {}) {
 
   const normalisedState =
@@ -111,95 +141,343 @@ export async function reserveGolfApiRequest({
 
   if (
     automatic &&
-    !["WA", "VIC", "NSW", "QLD"].includes(
-      normalisedState
-    )
+    !AUTOMATIC_STATES.includes(normalisedState)
   ) {
-    throw new Error(
+    throw quotaError(
+      "golf_api_invalid_state",
       "Invalid automatic GolfAPI import state"
     );
   }
 
-  const { rows } = await db.query(`
-    WITH active_period AS (
-      SELECT billing_period_start
+  if (
+    !Number.isSafeInteger(calls) ||
+    calls < 1 ||
+    calls > 2
+  ) {
+    throw quotaError(
+      "golf_api_invalid_calls",
+      "Invalid GolfAPI reservation size"
+    );
+  }
+
+  const client = await db.connect();
+
+  try {
+
+    await client.query("BEGIN");
+
+    // --------------------------------------------------------
+    // LOCK THE ACTIVE MONTHLY BUDGET
+    // --------------------------------------------------------
+
+    const budgetResult = await client.query(`
+      SELECT *
       FROM golf_api_monthly_budget
       WHERE billing_period_start <= NOW()
         AND billing_period_end > NOW()
       ORDER BY billing_period_start DESC
       LIMIT 1
-    ),
+      FOR UPDATE
+    `);
 
-    reserved AS (
-      UPDATE golf_api_monthly_budget AS b
+    const budget =
+      budgetResult.rows[0];
 
+    if (!budget) {
+      throw quotaError(
+        "golf_api_monthly_limit",
+        "No active GolfAPI billing period"
+      );
+    }
+
+    const monthlyLimit =
+      Number(budget.monthly_limit);
+
+    const reservedCalls =
+      Number(budget.reserved_calls);
+
+    const callsUsed =
+      Number(budget.calls_used);
+
+    const automaticCalls =
+      Number(budget.automatic_calls);
+
+    const localRemaining =
+      monthlyLimit - callsUsed;
+
+    const providerRemaining =
+      budget.provider_remaining === null
+        ? null
+        : Number(budget.provider_remaining);
+
+    // Do not assume an uninitialised provider balance.
+    if (providerRemaining === null) {
+      throw quotaError(
+        "golf_api_monthly_limit",
+        "GolfAPI provider allowance has not been initialised"
+      );
+    }
+
+    const remaining = Math.max(
+      0,
+      Math.min(
+        localRemaining,
+        providerRemaining
+      )
+    );
+
+    // --------------------------------------------------------
+    // GLOBAL MONTHLY LIMIT
+    // --------------------------------------------------------
+
+    if (remaining < calls) {
+      throw quotaError(
+        "golf_api_monthly_limit",
+        "GolfAPI monthly allowance exhausted"
+      );
+    }
+
+    // --------------------------------------------------------
+    // AUTOMATIC IMPORT PROTECTION
+    // --------------------------------------------------------
+
+    if (automatic) {
+
+      if (
+        automaticCalls + calls >
+        monthlyLimit - reservedCalls
+      ) {
+        throw quotaError(
+          "golf_api_automatic_limit",
+          "Automatic GolfAPI allowance exhausted"
+        );
+      }
+
+      if (
+        remaining - calls < reservedCalls
+      ) {
+        throw quotaError(
+          "golf_api_reserved_limit",
+          "Remaining GolfAPI calls reserved for golfers"
+        );
+      }
+
+      // ------------------------------------------------------
+      // CREATE STATE BUDGET IF REQUIRED
+      // ------------------------------------------------------
+
+      await client.query(`
+        INSERT INTO golf_api_monthly_state_budget (
+          billing_period_start,
+          state,
+          calls_used,
+          courses_imported
+        )
+        VALUES ($1, $2, 0, 0)
+        ON CONFLICT (
+          billing_period_start,
+          state
+        )
+        DO NOTHING
+      `, [
+        budget.billing_period_start,
+        normalisedState
+      ]);
+
+      // ------------------------------------------------------
+      // LOCK AND CHECK STATE BUDGET
+      // ------------------------------------------------------
+
+      const stateResult = await client.query(`
+        SELECT *
+        FROM golf_api_monthly_state_budget
+        WHERE billing_period_start = $1
+          AND state = $2
+        FOR UPDATE
+      `, [
+        budget.billing_period_start,
+        normalisedState
+      ]);
+
+      const stateBudget =
+        stateResult.rows[0];
+
+      if (
+        Number(stateBudget.calls_used) + calls >
+        STATE_MONTHLY_LIMIT
+      ) {
+        throw quotaError(
+          "golf_api_state_limit",
+          `${normalisedState} monthly automatic allowance exhausted`
+        );
+      }
+
+      // ------------------------------------------------------
+      // RESERVE STATE CALLS
+      // ------------------------------------------------------
+
+      await client.query(`
+        UPDATE golf_api_monthly_state_budget
+        SET
+          calls_used = calls_used + $3,
+          updated_at = NOW()
+        WHERE billing_period_start = $1
+          AND state = $2
+      `, [
+        budget.billing_period_start,
+        normalisedState,
+        calls
+      ]);
+    }
+
+    // --------------------------------------------------------
+    // RESERVE GLOBAL MONTHLY CALLS
+    // --------------------------------------------------------
+
+    const updatedResult = await client.query(`
+      UPDATE golf_api_monthly_budget
       SET
-        calls_used = b.calls_used + 1,
+        calls_used = calls_used + $2,
 
         automatic_calls =
-          b.automatic_calls +
-          CASE WHEN $1 THEN 1 ELSE 0 END,
+          automatic_calls +
+          CASE WHEN $3 THEN $2 ELSE 0 END,
 
         manual_calls =
-          b.manual_calls +
-          CASE WHEN $1 THEN 0 ELSE 1 END,
+          manual_calls +
+          CASE WHEN $3 THEN 0 ELSE $2 END,
 
         provider_remaining =
-          CASE
-            WHEN b.provider_remaining IS NULL
-              THEN NULL
-            ELSE GREATEST(
-              0,
-              b.provider_remaining - 1
-            )
-          END,
+          GREATEST(
+            0,
+            provider_remaining - $2
+          ),
 
         updated_at = NOW()
 
-      FROM active_period AS p
+      WHERE billing_period_start = $1
 
-      WHERE
-        b.billing_period_start =
-          p.billing_period_start
+      RETURNING *
+    `, [
+      budget.billing_period_start,
+      calls,
+      automatic
+    ]);
 
-        AND b.calls_used < b.monthly_limit
+    await client.query("COMMIT");
 
-        AND COALESCE(
-          b.provider_remaining,
-          b.monthly_limit - b.calls_used
-        ) > 0
+    return updatedResult.rows[0];
 
-        AND (
-          NOT $1
-          OR (
-            b.automatic_calls <
-              b.monthly_limit - b.reserved_calls
+  } catch (err) {
 
-            AND LEAST(
-              b.monthly_limit - b.calls_used,
-              COALESCE(
-                b.provider_remaining,
-                b.monthly_limit - b.calls_used
-              )
-            ) > b.reserved_calls
-          )
-        )
+    try {
+      await client.query("ROLLBACK");
+    } catch (rollbackError) {
+      console.error(
+        "GolfAPI quota rollback failed:",
+        rollbackError.message
+      );
+    }
 
-      RETURNING b.*
-    )
+    throw err;
 
-    SELECT * FROM reserved
-  `, [automatic]);
+  } finally {
 
-  if (!rows.length) {
-    const error = new Error(
-      "GolfAPI monthly allowance unavailable or exhausted"
-    );
+    client.release();
 
-    error.code = "golf_api_monthly_limit";
+  }
+}
 
-    throw error;
+// ============================================================
+// GET MONTHLY STATE BUDGETS
+// ============================================================
+
+export async function getGolfApiMonthlyStateBudgets() {
+
+  const budget =
+    await getGolfApiMonthlyBudget();
+
+  if (!budget) {
+    return [];
   }
 
-  return rows[0];
+  const { rows } = await db.query(`
+    SELECT *
+    FROM golf_api_monthly_state_budget
+    WHERE billing_period_start = $1
+  `, [
+    budget.billing_period_start
+  ]);
+
+  return AUTOMATIC_STATES.map((state) => {
+
+    const existing = rows.find(
+      (row) => row.state === state
+    );
+
+    const callsUsed =
+      Number(existing?.calls_used || 0);
+
+    return {
+      state,
+
+      monthly_limit:
+        STATE_MONTHLY_LIMIT,
+
+      calls_used:
+        callsUsed,
+
+      calls_remaining:
+        Math.max(
+          0,
+          STATE_MONTHLY_LIMIT - callsUsed
+        ),
+
+      courses_imported:
+        Number(existing?.courses_imported || 0)
+    };
+  });
+}
+
+// ============================================================
+// RECORD SUCCESSFUL AUTOMATIC COURSE IMPORT
+// ============================================================
+
+export async function recordGolfApiCourseImported(
+  state,
+  billingPeriodStart
+) {
+
+  const normalisedState =
+    normaliseGolfApiState(state);
+
+  if (
+    !AUTOMATIC_STATES.includes(normalisedState)
+  ) {
+    throw quotaError(
+      "golf_api_invalid_state",
+      "Invalid automatic GolfAPI import state"
+    );
+  }
+
+  if (!billingPeriodStart) {
+    throw new Error(
+      "GolfAPI billing period is required"
+    );
+  }
+
+  const result = await db.query(`
+    UPDATE golf_api_monthly_state_budget
+    SET
+      courses_imported = courses_imported + 1,
+      updated_at = NOW()
+    WHERE billing_period_start = $1
+      AND state = $2
+    RETURNING *
+  `, [
+    billingPeriodStart,
+    normalisedState
+  ]);
+
+  return result.rows[0] || null;
 }
