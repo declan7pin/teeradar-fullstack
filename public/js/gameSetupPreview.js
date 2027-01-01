@@ -1320,6 +1320,57 @@ let originalNineControl = null;
 
   }
 
+  function syncValidatedGameModes() {
+
+  if (!formats.has("stroke_play")) return;
+
+  const selectedTeeRated =
+    validatedSelection?.tees?.some(tee =>
+      (tee.rating_categories || []).some(category =>
+        JSON.stringify([
+          String(tee.tee_id),
+          category
+        ]) === validatedTeeValue
+      )
+    );
+
+  const strokeOnly = Boolean(
+    validatedSelection &&
+    validatedTeeValue &&
+    !selectedTeeRated
+  );
+
+  const previous =
+    formatSelect.value || "stroke_play";
+
+  const available = [...formats.values()].filter(f =>
+    !strokeOnly || f.format === "stroke_play"
+  );
+
+  formatSelect.replaceChildren(
+    ...available.map(f =>
+      option(f.format, f.name)
+    )
+  );
+
+  const next = available.some(
+    f => f.format === previous
+  )
+    ? previous
+    : "stroke_play";
+
+  if (next !== previous) {
+
+    slots.forEach(s => {
+      s.team = "";
+    });
+
+    useHandicap.checked = false;
+  }
+
+  formatSelect.value = next;
+}
+
   function chooseCourse(
   id,
   confirmed = false,
@@ -1329,6 +1380,7 @@ let originalNineControl = null;
 
   validatedSelection = order;
   validatedTeeValue = String(teeValue || "");
+    syncValidatedGameModes();
 
     restoreTee();
     restoreNine();
@@ -3348,20 +3400,7 @@ for (const id of [
 
       }
 
-      formatSelect.replaceChildren(
-        ...Array.from(
-          formats.values(),
-          f => option(
-            f.format,
-            f.name
-          )
-        )
-      );
-
-      // Preserve the existing default.
-
-      formatSelect.value =
-        "stroke_play";
+      syncValidatedGameModes();
 
       $("trGameFormatWrap").hidden =
         false;
