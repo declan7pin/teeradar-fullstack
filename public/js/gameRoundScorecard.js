@@ -2809,6 +2809,421 @@ async function handleWatchCommand(command) {
               : "TEAM SCORE";
   }
 
+  function buildScorecardCorrection(r, h, group, edited) {
+  const format = r.game_format;
+  const teamOnly = ["scramble", "ambrose"].includes(format);
+  const teams = r.settings_json?.teams || [];
+  const members = teamOnly ? teams : r.players;
+
+  const numberKey = teamOnly
+    ? "team_number"
+    : "player_number";
+
+  const dataKey = teamOnly
+    ? "team_scores"
+    : "player_scores";
+
+  const saved = teamOnly
+    ? h.team_scores
+    : h.player_game_data;
+
+  if (
+    !h.hole_game_data?.complete ||
+    h.hole_game_data?.result?.conceded ||
+    Boolean(group.player) === teamOnly ||
+    !members.some(m => m[numberKey] === group.n)
+  ) {
+    throw new Error("This score cannot be edited here.");
+  }
+
+  const body = {
+    expected_revision: revision(h.updated_at),
+
+    [dataKey]: members.map(m => {
+      const n = m[numberKey];
+      const old = saved?.[n];
+
+      if (!old) {
+        throw new Error("Missing saved score.");
+      }
+
+      const target = n === group.n;
+
+      const entry = {
+        [numberKey]: n,
+
+        strokes: target
+          ? edited.strokes
+          : old.gross_strokes ?? null,
+
+        putts: target
+          ? edited.putts
+          : old.putts ?? null,
+
+        picked_up: target
+          ? edited.picked_up
+          : old.picked_up === true
+      };
+
+      if (
+        format === "ambrose" &&
+        Array.isArray(old.selected_shots)
+      ) {
+        entry.selected_shots = old.selected_shots.slice();
+      }
+
+      return entry;
+    })
+  };
+
+  if (format === "shamble") {
+    body.selected_drives = Object.fromEntries(
+      teams.map(t => [
+        t.team_number,
+        h.team_scores?.[t.team_number]
+          ?.selected_drive_player_number
+      ])
+    );
+  }
+
+  if (format === "wolf") {
+    const result = h.hole_game_data.result;
+
+    if (
+      !result ||
+      (
+        !Object.hasOwn(result, "partner_player_number") &&
+        result.lone_wolf !== true
+      )
+    ) {
+      throw new Error("Missing saved Wolf selection.");
+    }
+
+    body.partner_player_number =
+      result.lone_wolf === true
+        ? null
+        : result.partner_player_number;
+  }
+
+  return body;
+}
+
+  function editScorecardScore(n, group, field) {
+  if (
+    busy ||
+    closing ||
+    !isOpen() ||
+    !sameAccount() ||
+    round.finished_at ||
+    round.is_owner !== true
+  ) return;
+
+  if (dirty) {
+    alert("Save your current hole changes before editing the scorecard.");
+    return;
+  }
+
+  const active = round;
+
+  const h = active.holes.find(
+    row => row.hole_number === n
+  );
+
+  if (
+    !h?.hole_game_data?.complete ||
+    h.hole_game_data.result?.conceded
+  ) return;
+
+  // Protect pending game selections.
+  if (["wolf", "ambrose"].includes(active.game_format)) {
+    const key = actionKey(n);
+
+    let draft = actionDrafts.get(key);
+
+    if (!draft) {
+      try {
+        draft = JSON.parse(
+          localStorage.getItem(key) || "null"
+        );
+      } catch {}
+    }
+
+    if (
+      draft &&
+      revision(draft.revision) === choiceRevision(h)
+    ) {
+      alert("Save the pending game selections for this hole first.");
+      return;
+    }
+  }
+
+  const old = (
+    group.player
+      ? h.player_game_data
+      : h.team_scores
+  )?.[group.n];
+
+  if (!old) return;
+
+  // Create a compact score editor.
+  const dialog = el("dialog");
+
+  dialog.style.cssText = `
+    width:min(92vw,380px);
+    max-width:92vw;
+    box-sizing:border-box;
+    padding:20px;
+    border:1px solid #dce4e7;
+    border-radius:16px;
+    background:#fff;
+    color:#10262b;
+  `;
+
+  const title = el(
+    "h3",
+    "Hole " + physicalHole(n) + " · " + group.title
+  );
+
+  dialog.setAttribute("aria-label", title.textContent);
+  dialog.append(title);
+
+  function numberField(label, value, min) {
+    const wrap = el("label", label);
+
+    wrap.style.cssText =
+      "display:block;margin:12px 0;";
+
+    const input = el("input");
+
+    input.type = "number";
+    input.inputMode = "numeric";
+    input.min = String(min);
+    input.max = "99";
+    input.step = "1";
+    input.value = value == null ? "" : String(value);
+
+    input.style.cssText = `
+      display:block;
+      width:100%;
+      padding:12px;
+      box-sizing:border-box;
+      border:1px solid #cbd5d1;
+      border-radius:8px;
+      margin-top:6px;
+      font-size:18px;
+    `;
+
+    wrap.append(input);
+    dialog.append(wrap);
+
+    return input;
+  }
+
+  const strokes = numberField(
+    "Strokes",
+    old.gross_strokes,
+    1
+  );
+
+  const putts = numberField(
+    "Putts (optional)",
+    old.putts,
+    0
+  );
+
+  const error = el("p");
+  error.setAttribute("role", "status");
+
+  let pickup = null;
+
+  if (
+    group.player &&
+    !["net_stroke_play", "vegas"].includes(active.game_format)
+  ) {
+    const label = el("label", " Picked up");
+
+    pickup = el("input");
+    pickup.type = "checkbox";
+    pickup.checked = old.picked_up === true;
+
+    label.prepend(pickup);
+    dialog.append(label);
+
+    const toggle = () => {
+      strokes.disabled = putts.disabled = pickup.checked;
+    };
+
+    pickup.addEventListener("change", toggle);
+    toggle();
+  }
+
+  let saving = false;
+
+  const closeEditor = () => {
+    dialog.close();
+    dialog.remove();
+    busy = false;
+  };
+
+  dialog.addEventListener("cancel", event => {
+    event.preventDefault();
+
+    if (!saving) closeEditor();
+  });
+
+  const cancel = button("Cancel", () => {
+    if (!saving) closeEditor();
+  });
+
+  const save = button("Save score", async () => {
+    if (
+      saving ||
+      round !== active ||
+      !sameAccount()
+    ) return;
+
+    const picked = pickup?.checked === true;
+
+    const s = picked
+      ? null
+      : Number(strokes.value);
+
+    const p = picked || putts.value === ""
+      ? null
+      : Number(putts.value);
+
+    if (
+      !picked &&
+      (
+        !strokes.value ||
+        !Number.isInteger(s) ||
+        s < 1 ||
+        s > 99 ||
+        (
+          p !== null &&
+          (!Number.isInteger(p) || p < 0 || p > s)
+        )
+      )
+    ) {
+      error.textContent =
+        "Enter valid strokes and putts (0 to strokes).";
+
+      return;
+    }
+
+    saving = true;
+    save.disabled = cancel.disabled = true;
+
+    error.textContent = "Saving…";
+
+    try {
+      const body = buildScorecardCorrection(
+        active,
+        h,
+        group,
+        {
+          strokes: s,
+          putts: p,
+          picked_up: picked
+        }
+      );
+
+      const data = await request(
+        "/" + active.round_id + "/holes/" + n,
+        "PUT",
+        body
+      );
+
+      if (!data?.ok || !data.hole || !data.summary) {
+        throw new Error("Unexpected saved score response.");
+      }
+
+      if (round !== active || !sameAccount()) {
+        closeEditor();
+        return;
+      }
+
+      round.holes = round.holes.map(row =>
+        row.hole_number === n ? data.hole : row
+      );
+
+      summary = data.summary;
+
+      // Preserve the scorecard's scroll position.
+      const scrollLeft =
+        gameTable.querySelector(".trg-table-scroll")
+          ?.scrollLeft || 0;
+
+      const scrollTop = tableWrap.scrollTop;
+
+      closeEditor();
+      render();
+
+      const updatedTable = gameTable.querySelector(
+        ".trg-table-scroll"
+      );
+
+      if (updatedTable) {
+        updatedTable.scrollLeft = scrollLeft;
+      }
+
+      tableWrap.scrollTop = scrollTop;
+
+      void syncWatchRound(true);
+      void syncTeeRadarLiveActivity();
+
+    } catch (err) {
+      if (err.status === 409) {
+        closeEditor();
+
+        await refreshWatchScores();
+
+        alert(
+          "Scores changed on another device. Please select the score again."
+        );
+
+        return;
+      }
+
+      error.textContent =
+        err.message || "Unable to save score.";
+
+    } finally {
+      saving = false;
+      save.disabled = cancel.disabled = false;
+    }
+  }, "");
+
+  const actions = el("div");
+
+  actions.style.cssText =
+    "display:flex;justify-content:flex-end;gap:8px;margin-top:12px;";
+
+  actions.append(cancel, save);
+
+  dialog.append(error, actions);
+
+  document.body.append(dialog);
+
+  busy = true;
+
+  try {
+    dialog.showModal();
+
+    if (pickup?.checked) {
+      pickup.focus();
+    } else {
+      (field === "putts" ? putts : strokes).focus();
+    }
+
+  } catch (err) {
+    dialog.remove();
+    busy = false;
+
+    alert("Unable to open score editor.");
+  }
+}
+
   // ==========================================================
   // GAME-SPECIFIC FULL SCORECARD
   // ==========================================================
@@ -3037,20 +3452,44 @@ async function handleWatchCommand(command) {
 
           const cell = el("td");
 
-          cell.append(
-            el(
-              "span",
-              labelScore(value),
+          const editable =
+  round.is_owner === true &&
+  !round.finished_at &&
+  h.hole_game_data?.complete === true &&
+  !h.hole_game_data?.result?.conceded &&
+  v != null &&
+  ["gross_strokes", "putts"].includes(key);
 
-              "mini trg-score " +
-                colour +
-                (
-                  key === "points"
-                    ? " trg-points"
-                    : ""
-                )
-            )
-          );
+const score = el(
+  editable ? "button" : "span",
+
+  labelScore(value),
+
+  "mini trg-score " +
+    colour +
+    (key === "points" ? " trg-points" : "")
+);
+
+if (editable) {
+  score.type = "button";
+  score.style.cursor = "pointer";
+
+  score.setAttribute(
+    "aria-label",
+    "Edit " +
+      key.replace("gross_", "") +
+      " · Hole " +
+      physicalHole(n) +
+      " · " +
+      g.title
+  );
+
+  score.addEventListener("click", () =>
+    editScorecardScore(n, g, key)
+  );
+}
+
+cell.append(score);
 
           row.append(cell);
         }
