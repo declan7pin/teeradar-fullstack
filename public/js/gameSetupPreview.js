@@ -1486,9 +1486,20 @@ let originalNineControl = null;
 
   function loop() {
 
-    if (
-      Number(holesEl.value) !== 9
-    ) return "front";
+  if (
+    validatedSelection &&
+    Number(validatedSelection.holes) ===
+      Number(holesEl.value) &&
+    ["front", "back"].includes(
+      validatedSelection.nine_loop
+    )
+  ) {
+    return validatedSelection.nine_loop;
+  }
+
+  if (
+    Number(holesEl.value) !== 9
+  ) return "front";
 
     if (
       Number(course?.num_holes) === 9
