@@ -1171,7 +1171,51 @@ if (
       let watchPlayer = null;
 let calculated;
 
-if (watch) {
+if (!watch && input?.clear_hole === true) {
+
+  requireGame(
+    Object.hasOwn(input, "expected_revision") &&
+      typeof input.expected_revision === "string" &&
+      Object.keys(input).every(key =>
+        ["clear_hole", "expected_revision"].includes(key)
+      ),
+    "Invalid clear-hole request."
+  );
+
+  requireGame(
+    holeNumber <= Number(game.holes),
+    "Invalid game hole."
+  );
+
+  // Match Play must retain its sequential scoring order.
+  if (game.game_format === "match_play") {
+    const { rows: later } = await client.query(
+      `SELECT 1
+       FROM round_game_holes
+       WHERE round_id = $1
+         AND hole_number > $2
+         AND hole_game_data->>'complete' = 'true'
+       LIMIT 1`,
+      [roundId, holeNumber]
+    );
+
+    requireGame(
+      later.length === 0,
+      "Clear later Match Play scores first."
+    );
+  }
+
+  calculated = {
+    player_game_data: {},
+    team_scores: {},
+    hole_game_data: {
+      complete: false,
+      result: null,
+      rules_version: GAME_RULES_VERSION
+    }
+  };
+
+} else if (watch) {
 
   watchPlayer = players.find(
     p => Number(p.user_id) === ownerId
