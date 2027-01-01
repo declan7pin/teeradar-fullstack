@@ -180,12 +180,24 @@ export function buildGameCourseSnapshot({
     throw new Error("Invalid rating category");
   }
 
-  if (
-    holes === 9 &&
-    !["front", "back"].includes(nineLoop)
-  ) {
-    throw new Error("Invalid nine-hole layout");
-  }
+  if (!["front", "back"].includes(nineLoop)) {
+  throw new Error("Invalid playing order");
+}
+
+const namedNines = String(course.course_name || "")
+  .split("+")
+  .map(name => name.trim())
+  .filter(Boolean);
+
+if (
+  holes === 18 &&
+  nineLoop === "back" &&
+  namedNines.length === 2
+) {
+  throw new Error(
+    "Select the exact named course combination."
+  );
+}
 
   const courseHoles = Number(course.num_holes);
 
@@ -349,11 +361,24 @@ export function buildGameCourseSnapshot({
       ? 9
       : 0;
 
-  const selectedPars =
-    pars.slice(start, start + holes);
+  const selectedHoleNumbers =
+  holes === 18 && nineLoop === "back"
+    ? Array.from(
+        { length: 18 },
+        (_, i) => ((i + 9) % 18) + 1
+      )
+    : Array.from(
+        { length: holes },
+        (_, i) => start + i + 1
+      );
 
-  const originalIndexes =
-    indexes.slice(start, start + holes);
+const selectedPars = selectedHoleNumbers.map(
+  hole => pars[hole - 1]
+);
+
+const originalIndexes = selectedHoleNumbers.map(
+  hole => indexes[hole - 1]
+);
 
   const selectedIndexes =
     holes === 9
@@ -443,6 +468,12 @@ export function buildGameCourseSnapshot({
 
     nine_loop:
       holes === 9 ? nineLoop : null,
+    playing_order:
+  holes === 18
+    ? nineLoop === "back"
+      ? "back_then_front"
+      : "front_then_back"
+    : null,
 
     course_par: coursePar,
 
@@ -484,7 +515,7 @@ export function buildGameCourseSnapshot({
 
     hole_data: selectedPars.map((par, index) => {
 
-  const physicalHole = start + index + 1;
+  const physicalHole = selectedHoleNumbers[index];
       // Verified repeat-nine courses.
 // Keep scorecard holes and physical greens separate.
 
@@ -582,7 +613,10 @@ export async function prepareGameCourse({
 // ============================================================
 export function getEligibleRoundLayouts(
   course,
-  { includeStrokeOnly = false } = {}
+  {
+    includeStrokeOnly = false,
+    includeReverseOrder = false
+  } = {}
 ) {
 
   if (!course?.course_data_loaded) {
@@ -597,15 +631,28 @@ export function getEligibleRoundLayouts(
 
   const tees = getGameCourseTees(course);
 
-  const layouts = courseHoles === 18
-    ? [
-        { holes: 18, nineLoop: "front" },
-        { holes: 9, nineLoop: "front" },
-        { holes: 9, nineLoop: "back" }
-      ]
-    : [
-        { holes: 9, nineLoop: "front" }
-      ];
+  const namedNines = String(course.course_name || "")
+  .split("+")
+  .map(name => name.trim())
+  .filter(Boolean);
+
+const layouts = courseHoles === 18
+  ? [
+      { holes: 18, nineLoop: "front" },
+
+      ...(
+        includeReverseOrder &&
+        namedNines.length !== 2
+          ? [{ holes: 18, nineLoop: "back" }]
+          : []
+      ),
+
+      { holes: 9, nineLoop: "front" },
+      { holes: 9, nineLoop: "back" }
+    ]
+  : [
+      { holes: 9, nineLoop: "front" }
+    ];
 
   const eligible = [];
 
