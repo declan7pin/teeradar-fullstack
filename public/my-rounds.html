@@ -13764,10 +13764,18 @@ holes,
         nine_loop: nineLoop,
 
         first_nine:
-          holes === 9 ? singleNine : front,
+  holes === 9
+    ? singleNine
+    : nineLoop === "back"
+      ? back
+      : front,
 
-        second_nine:
-          holes === 18 ? back : null,
+second_nine:
+  holes === 18
+    ? nineLoop === "back"
+      ? front
+      : back
+    : null,
 
         tees: layout.tees,
         status: layout.status ||
@@ -14302,18 +14310,31 @@ function initValidatedCourseAutocomplete() {
   function mergeImportedCourse(record, imported) {
 
     const holes = Number(imported.num_holes);
+    const namedNines = String(
+  imported.course_name || record.course_name || ""
+)
+  .split("+")
+  .map(name => name.trim())
+  .filter(Boolean);
 
     const expected = holes === 18
-      ? [
-          { holes: 18, nine_loop: "front" },
-          { holes: 9, nine_loop: "front" },
-          { holes: 9, nine_loop: "back" }
-        ]
-      : holes === 9
-        ? [
-            { holes: 9, nine_loop: "front" }
-          ]
-        : [];
+  ? [
+      { holes: 18, nine_loop: "front" },
+
+      ...(
+        namedNines.length !== 2
+          ? [{ holes: 18, nine_loop: "back" }]
+          : []
+      ),
+
+      { holes: 9, nine_loop: "front" },
+      { holes: 9, nine_loop: "back" }
+    ]
+  : holes === 9
+    ? [
+        { holes: 9, nine_loop: "front" }
+      ]
+    : [];
 
     const layouts = expected.map(layout => {
 
