@@ -1603,12 +1603,10 @@ const isParticipant =
     }
 
     html.tr-game-round #gpsMapTrackShotBtn,
-    html.tr-game-round #gpsMapBallOnGreenBtn,
-    html.tr-game-round #gpsMapAdminGreenBtn,
-    html.tr-game-round #gpsMapAdminTeeBtn {
-      opacity:.55;
-      pointer-events:none !important;
-    }
+html.tr-game-round #gpsMapBallOnGreenBtn {
+  opacity:.55;
+  pointer-events:none !important;
+}
   `;
 
     style.textContent += `
@@ -3350,19 +3348,14 @@ void syncTeeRadarLiveActivity();
 
     enterRoundMode();
 
-    // Prevent unsupported legacy writes during game testing.
+    // Restrict unsupported legacy shot tracking controls.
 
-    document.querySelectorAll(
-      "#gpsMapTrackShotBtn, " +
-      "#gpsMapBallOnGreenBtn, " +
-      "#trackShotBtn, " +
-      "#trackShotBallOnGreen, " +
-      "#gpsMapAdminGreenBtn, " +
-      "#gpsMapAdminTeeBtn, " +
-      "#teeEditToggle, " +
-      "#teeSaveBtn, " +
-      "#teeDeleteBtn"
-    ).forEach(b => {
+document.querySelectorAll(
+  "#gpsMapTrackShotBtn, " +
+  "#gpsMapBallOnGreenBtn, " +
+  "#trackShotBtn, " +
+  "#trackShotBallOnGreen"
+).forEach(b => {
       disabledControls.set(b, {
         disabled: b.disabled,
         title: b.getAttribute("title")
