@@ -7739,9 +7739,12 @@ async function teeAdminSavePoint() {
         teeAdminClearPreview();
 
     // Refresh the GPS map using the newly saved tee.
-    if (hole === premiumHoleIndex + 1) {
-      focusGpsMapOnCurrentHole(true);
-    }
+    if (
+  String(providerGpsCourseId) === String(courseId) &&
+  hole === teeAdminCurrentHole()
+) {
+  focusGpsMapOnCurrentHole(true);
+}
 
     teeAdminSetStatus(
       `${teeType === "front" ? "Front" : "Back"} tee saved for hole ${hole}.`
@@ -7816,7 +7819,10 @@ async function teeAdminDeletePoint() {
 
     teeAdminClearPreview();
     // Refresh the GPS map after deleting the tee coordinate.
-if (hole === premiumHoleIndex + 1) {
+if (
+  String(providerGpsCourseId) === String(courseId) &&
+  hole === teeAdminCurrentHole()
+) {
   focusGpsMapOnCurrentHole(true);
 }
 
