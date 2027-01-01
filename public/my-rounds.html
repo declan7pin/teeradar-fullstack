@@ -7577,8 +7577,24 @@ let teeAdminSaving = false;
 // TEERADAR — ADMIN TEE EDITOR CONTROLS
 // =========================================================
 
+function roundCourseSnapshot() {
+  return currentRound?.stroke_course_snapshot ||
+    currentRound?.game_course_snapshot ||
+    null;
+}
+
 function teeAdminCurrentHole() {
-  return Number(premiumHoleIndex) + 1;
+
+  const local = Number(premiumHoleIndex) + 1;
+
+  const physical = Number(
+    roundCourseSnapshot()
+      ?.hole_data?.[local - 1]?.course_hole_number
+  );
+
+  return Number.isInteger(physical) && physical > 0
+    ? physical
+    : local;
 }
 
 function teeAdminSetStatus(message) {
@@ -7843,8 +7859,8 @@ async function teeAdminLoadSavedPoints() {
 }
 function teeAdminGetSavedPoint(hole, teeType) {
 
-  if (currentRound?.game_course_snapshot) {
-    hole = currentRound.game_course_snapshot.hole_data?.[
+  if (roundCourseSnapshot()) {
+    hole = roundCourseSnapshot().hole_data?.[
       Number(hole) - 1
     ]?.course_hole_number;
   }
@@ -7921,7 +7937,7 @@ const providerGreen = getCurrentProviderGreen();
 
 const hole = Number(
   providerGreen?.hole ??
-  (Number(premiumHoleIndex) + 1)
+teeAdminCurrentHole()
 );
 
 const point = greenAdminPendingPoint;
@@ -8544,7 +8560,7 @@ function getCurrentGpsCourse() {
 
 function getCurrentHoleGreenPoints(){
 
-  if (currentRound?.game_course_snapshot) return null;
+  if (roundCourseSnapshot()) return null;
 
   if (!currentRound) {
     return null;
@@ -8674,9 +8690,9 @@ function getCurrentHoleGreenPoints(){
     const localHoleNumber =
     premiumHoleIndex + 1;
 
-  if (currentRound.game_course_snapshot) {
+  if (roundCourseSnapshot()) {
     const n =
-      currentRound.game_course_snapshot.hole_data?.[
+      roundCourseSnapshot().hole_data?.[
         premiumHoleIndex
       ]?.course_hole_number;
 
@@ -8854,7 +8870,7 @@ function getBestCurrentHoleGps() {
   const providerHole = Number(
     providerGreen?.hole ??
     providerGreen?.hole_number ??
-    (premiumHoleIndex + 1)
+teeAdminCurrentHole()
   );
 
   const correctedGreen =
@@ -11869,7 +11885,7 @@ function setLeftPanelsVisibility(show){
     // Exact GolfAPI ID for The Grange West Course.
 // Preserve existing lookup behaviour for all other courses.
 const directProviderId =
-  currentRound?.game_course_snapshot?.provider_course_id ||
+  roundCourseSnapshot()?.provider_course_id ||
   (
     roundState.toUpperCase() === "SA" &&
     /\bthe grange golf club\b/i.test(rawCourseName) &&
@@ -11895,15 +11911,15 @@ if (directProviderId) {
     id: directProviderId,
 
     name:
-      currentRound?.game_course_snapshot?.club_name ||
+      roundCourseSnapshot()?.club_name ||
       "The Grange Golf Club",
 
     club:
-      currentRound?.game_course_snapshot?.club_name ||
+      roundCourseSnapshot()?.club_name ||
       "The Grange Golf Club",
 
     course:
-      currentRound?.game_course_snapshot?.course_name ||
+      roundCourseSnapshot()?.course_name ||
       "West Course",
 
     state: stateNameForGolfApi(roundState)
@@ -11975,7 +11991,7 @@ if (directProviderId) {
 
         if (
       desiredProviderLayout &&
-      !currentRound?.game_course_snapshot?.provider_course_id
+      !roundCourseSnapshot()?.provider_course_id
     ) {
 
       match =
@@ -13908,22 +13924,40 @@ function buildValidatedTeeChoices(orders) {
 
       if (!name || tee.tee_id == null) continue;
 
-      for (const category of tee.rating_categories || []) {
+      const rated = tee.rating_categories || [];
+      const unrated = tee.stroke_only_categories || [];
+
+      for (const category of new Set([...rated, ...unrated])) {
 
         if (!["men", "women"].includes(category)) continue;
 
+        const ratingAvailable = rated.includes(category);
+
         const key = name.toLowerCase() + "|" + category;
 
-        if (choices.has(key)) continue;
+        const prior = choices.get(key);
+
+        if (
+          prior &&
+          (prior.rating_available || !ratingAvailable)
+        ) {
+          continue;
+        }
 
         choices.set(key, {
           key,
+
           label: name + " · " +
-            (category === "men" ? "Men" : "Women"),
+            (category === "men" ? "Men" : "Women") +
+            (ratingAvailable ? "" : " (Stroke Play only)"),
+
           name,
           order,
           tee,
           category,
+
+          rating_available: ratingAvailable,
+
           gameValue: JSON.stringify([
             String(tee.tee_id),
             category
@@ -14241,9 +14275,7 @@ function initValidatedCourseAutocomplete() {
       return {
         ...layout,
         tees,
-        status: tees.length
-          ? "ready"
-          : "unavailable"
+        status: valid?.status || "unavailable"
       };
     });
 
@@ -14399,7 +14431,7 @@ function initValidatedCourseAutocomplete() {
       !selectedValidatedClub ||
       !choice ||
       !candidatesForPlayingOrder().includes(choice.order) ||
-      choice.order.status !== "ready"
+      !["ready", "stroke_play_only"].includes(choice.order.status)
     ) {
       status("Select a validated tee and rating.");
       return;
@@ -14455,10 +14487,13 @@ function initValidatedCourseAutocomplete() {
     });
 
     status(
-      order.coordinates_loaded
-        ? "Course, playing order and tee verified."
-        : "Course, playing order and tee verified. GPS coordinates are not confirmed."
-    );
+  (choice.rating_available
+    ? "Course, playing order and tee verified."
+    : "Ratings unavailable. Stroke Play only.") +
+  (order.coordinates_loaded
+    ? ""
+    : " GPS coordinates are not confirmed.")
+);
   }
 
   // ============================================================
@@ -14490,8 +14525,10 @@ function initValidatedCourseAutocomplete() {
       );
 
     teeChoices = buildValidatedTeeChoices(
-      candidates.filter(o => o.status === "ready")
-    );
+  candidates.filter(o =>
+    ["ready", "stroke_play_only"].includes(o.status)
+  )
+);
 
     validatedTeeWrap.hidden = !teeChoices.length;
 
@@ -14737,12 +14774,14 @@ function initValidatedCourseAutocomplete() {
 
     const groups = new Map();
 
-    const rank = c =>
-      c.status === "ready"
-        ? 0
-        : c.status === "needs_import"
-          ? 1
-          : 2;
+   const rank = c =>
+  c.status === "ready"
+    ? 0
+    : c.status === "stroke_play_only"
+      ? 1
+      : c.status === "needs_import"
+        ? 2
+        : 3;
 
     for (const course of courses) {
 
@@ -15549,6 +15588,17 @@ if (!currentRoundId) {
     // -----------------------------
     async function refreshNinesAndTeesUI(){
       if (validatedCourseSetupActive()) return;
+      if (currentRound?.stroke_course_snapshot) {
+
+  ninesWrap.style.display = "none";
+  teeWrap.style.display = "none";
+  nineLoopWrap.style.display = "none";
+
+  uiSelectedTee =
+    currentRound.stroke_course_snapshot.tee_name || "";
+
+  return;
+}
       const course = String(courseEl.value || "").trim();
       const state = String(stateEl.value || "").trim().toUpperCase();
       const holes = Number(holesEl.value || 18);
@@ -15746,6 +15796,19 @@ if (!currentRoundId) {
     // Scorecard meta (pars + distances)
     // -----------------------------
     async function getPublishedMetaFromScorecards(roundLike){
+      const snapshot = roundLike?.stroke_course_snapshot;
+
+if (snapshot) {
+  return {
+    pars: snapshot.pars,
+
+    distances: snapshot.hole_data.map(
+      h => h.distance_m ?? null
+    ),
+
+    teeName: snapshot.tee_name || ""
+  };
+}
   const course = roundLike?.course || "";
   const state = String(roundLike?.state || "").trim().toUpperCase();
   const holes = Number(roundLike?.holes) || 18;
@@ -16490,6 +16553,7 @@ const toParLabel =
 
     // ✅ NEW: detect if course needs submission (no published meta)
     function shouldOfferSubmission(round, meta){
+      if (round?.stroke_course_snapshot) return false;
       const holesCount = Number(round?.holes || 0);
 
       const pars = Array.isArray(meta?.pars) ? meta.pars : null;
@@ -18690,10 +18754,17 @@ if (roundModeDeleteBtn) {
       const state = String(round.state || "").trim().toUpperCase();
       const holes = Number(round.holes) || 18;
 
-      await loadScorecardsStateOnce(state);
-      const layouts9 = find9LayoutsForCourse(state, course);
+      const snapshot = round.stroke_course_snapshot;
 
-      if (layouts9.length){
+if (!snapshot) {
+  await loadScorecardsStateOnce(state);
+}
+
+const layouts9 = snapshot
+  ? []
+  : find9LayoutsForCourse(state, course);
+
+if (layouts9.length){
         ninesWrap.style.display = "block";
         teeWrap.style.display = "block";
         nineLoopWrap.style.display = "none";
@@ -18747,10 +18818,17 @@ uiNineBack =
 
         await refreshNinesAndTeesUI();
       } else {
-        ninesWrap.style.display = "none";
-        teeWrap.style.display = "none";
-        syncNineLoopVisibility();
-      }
+
+  ninesWrap.style.display = "none";
+  teeWrap.style.display = "none";
+
+  if (snapshot) {
+    nineLoopWrap.style.display = "none";
+    uiSelectedTee = snapshot.tee_name || "";
+  } else {
+    syncNineLoopVisibility();
+  }
+}
 
       const meta = await getPublishedMetaFromScorecards(round);
 const metaPars = Array.isArray(meta?.pars) ? meta.pars : null;
@@ -18797,13 +18875,24 @@ for (const h of holesData) map.set(Number(h.hole_number), h);
 for (let i=1; i<=holesCount; i++){
   const existing = map.get(i) || { hole_number: i, par: null, distance_m: null };
 
-  let parValue = existing.par;
+  let parValue = snapshot
+  ? (metaPars?.[i - 1] ?? existing.par)
+  : existing.par;
   if ((parValue === null || typeof parValue === "undefined" || parValue === "") && isPublishedMode && metaPars && Number.isFinite(Number(metaPars[i-1]))) {
     parValue = Number(metaPars[i-1]);
   }
 
-  const metaDistVal = (metaDists && Number.isFinite(Number(metaDists[i-1]))) ? Number(metaDists[i-1]) : null;
-  const savedDistVal = Number.isFinite(Number(existing.distance_m)) ? Number(existing.distance_m) : null;
+  const metaDistVal =
+  metaDists?.[i - 1] != null &&
+  Number.isFinite(Number(metaDists[i - 1]))
+    ? Number(metaDists[i - 1])
+    : null;
+
+const savedDistVal =
+  existing.distance_m != null &&
+  Number.isFinite(Number(existing.distance_m))
+    ? Number(existing.distance_m)
+    : null;
 
   const tr = document.createElement("tr");
 
@@ -18833,7 +18922,7 @@ for (let i=1; i<=holesCount; i++){
 
   tr.innerHTML = `
     <td>Hole ${i}</td>
-    <td><input class="mini" inputmode="numeric" pattern="[0-9]*" data-field="par" data-hole="${i}" value="${parValue ?? ""}" placeholder="—"></td>
+    <td><input class="mini" inputmode="numeric" pattern="[0-9]*" data-field="par" data-hole="${i}" value="${parValue ?? ""}" placeholder="—" ${snapshot ? "readonly" : ""}></td>
     <td class="distCell" data-meta-dist="${metaDistVal ?? ""}">${distCellHtml}</td>
     ${playerTds}
   `;
@@ -20520,13 +20609,49 @@ if (roundModeExitBtn) {
 }
     async function createRound(){
 
-      if (validatedCourseSetupActive()) {
-  setToast(
-    leftToast,
-    "Stroke Play creation is not enabled in this course-selection test yet.",
-    false
-  );
-  return;
+     let validatedCourseSelection = null;
+
+if (validatedCourseSetupActive()) {
+
+  const club = selectedValidatedClub;
+  const order = selectedValidatedLayout;
+  const choice = selectedValidatedTee;
+
+  if (!isLoggedIn()) {
+    setToast(
+      leftToast,
+      "Please sign in to start a validated round.",
+      false
+    );
+    return;
+  }
+
+  if (
+    !club ||
+    !order ||
+    !choice ||
+    choice.order !== order ||
+    !["ready", "stroke_play_only"].includes(order.status) ||
+    Number(order.holes) !== Number(holesEl.value) ||
+    String(order.course_id) !== String(selectedGolfApiCourseId) ||
+    courseEl.value.trim() !== String(club.club_name || "").trim() ||
+    stateEl.value.trim().toUpperCase() !==
+      String(club.state || "").trim().toUpperCase()
+  ) {
+    setToast(
+      leftToast,
+      "Select a course, playing order and tee.",
+      false
+    );
+    return;
+  }
+
+  validatedCourseSelection = {
+    course_id: String(order.course_id),
+    tee_id: String(choice.tee.tee_id),
+    rating_category: choice.category,
+    nine_loop: order.nine_loop || "front"
+  };
 }
 
   // Prevent preview-only game modes from
@@ -20740,9 +20865,9 @@ if (roundModeExitBtn) {
   let pars = null;
 
   if (
-    par_mode ===
-    "published"
-  ) {
+  !validatedCourseSelection &&
+  par_mode === "published"
+) {
     const meta =
       await getPublishedMetaFromScorecards({
         course,
@@ -20767,6 +20892,13 @@ if (roundModeExitBtn) {
   selectedGolfApiCourseId
     ? String(selectedGolfApiCourseId).trim()
     : null,
+
+    ...(validatedCourseSelection
+  ? {
+      validated_course_selection:
+        validatedCourseSelection
+    }
+  : {}),
 
     layout:
       layout || null,
