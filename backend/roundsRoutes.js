@@ -2419,15 +2419,6 @@ if (validated_course_selection !== null) {
 
     const selectedHoles = Number(holes);
 
-    if (
-      selectedHoles === 18 &&
-      selection.nine_loop === "back"
-    ) {
-      throw new Error(
-        "Reverse 18-hole order is not yet supported"
-      );
-    }
-
     strokeCourseSnapshot = buildGameCourseSnapshot({
       course: providerCourse,
       teeId: selection.tee_id,
@@ -2488,9 +2479,16 @@ if (validated_course_selection !== null) {
 
     } else {
 
-      layout = parts.length === 2
-        ? parts.join(" / ")
-        : providerLayout || null;
+      const orderLabel =
+  selection.nine_loop === "back"
+    ? "Back 9 / Front 9"
+    : "Front 9 / Back 9";
+
+layout = parts.length === 2
+  ? parts.join(" / ")
+  : [providerLayout, orderLabel]
+      .filter(Boolean)
+      .join(" — ");
 
     }
 
