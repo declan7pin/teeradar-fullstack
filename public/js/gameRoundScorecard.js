@@ -3224,6 +3224,103 @@ async function handleWatchCommand(command) {
   }
 }
 
+  async function clearGameScorecardHole(n) {
+  if (
+    busy ||
+    closing ||
+    !isOpen() ||
+    !sameAccount() ||
+    round.finished_at ||
+    round.is_owner !== true
+  ) return;
+
+  if (dirty) {
+    alert("Save your pending score changes first.");
+    return;
+  }
+
+  const active = round;
+
+  const h = active.holes.find(
+    row => row.hole_number === n
+  );
+
+  if (!h) return;
+
+  if (!confirm(
+    "Clear ALL scores and game selections for hole " +
+    physicalHole(n) +
+    "? Other holes will not be affected."
+  )) return;
+
+  busy = true;
+
+  let conflict = false;
+
+  try {
+    const data = await request(
+      "/" + active.round_id + "/holes/" + n,
+      "PUT",
+      {
+        clear_hole: true,
+        expected_revision: revision(h.updated_at)
+      }
+    );
+
+    if (!data?.ok || !data.hole || !data.summary) {
+      throw new Error("Unexpected clear-hole response.");
+    }
+
+    if (round !== active || !sameAccount()) return;
+
+    round.holes = round.holes.map(row =>
+      row.hole_number === n ? data.hole : row
+    );
+
+    summary = data.summary;
+
+    clearHoleChoices(n);
+
+    const scrollLeft =
+      gameTable.querySelector(".trg-table-scroll")
+        ?.scrollLeft || 0;
+
+    const scrollTop = tableWrap.scrollTop;
+
+    render();
+
+    const updatedTable =
+      gameTable.querySelector(".trg-table-scroll");
+
+    if (updatedTable) {
+      updatedTable.scrollLeft = scrollLeft;
+    }
+
+    tableWrap.scrollTop = scrollTop;
+
+    setStatus(
+      "Hole " + physicalHole(n) + " cleared."
+    );
+
+    void syncWatchRound(true);
+    void syncTeeRadarLiveActivity();
+
+  } catch (err) {
+    conflict = err.status === 409;
+
+    alert(
+      err.message || "Unable to clear scores."
+    );
+
+  } finally {
+    busy = false;
+  }
+
+  if (conflict) {
+    await refreshWatchScores();
+  }
+}
+
   // ==========================================================
   // GAME-SPECIFIC FULL SCORECARD
   // ==========================================================
@@ -3400,8 +3497,52 @@ async function handleWatchCommand(command) {
       const n = h.hole_number;
       const row = el("tr");
 
-      row.append(
-        el("td", String(physicalHole(n))),
+      const holeCell = el(
+  "td",
+  String(physicalHole(n))
+);
+
+const hasScores =
+  h.hole_game_data?.complete === true ||
+  Object.keys(h.player_game_data || {}).length > 0 ||
+  Object.keys(h.team_scores || {}).length > 0;
+
+if (
+  hasScores &&
+  round.is_owner === true &&
+  !round.finished_at
+) {
+  const clear = el("button", "Clear");
+
+  clear.type = "button";
+
+  clear.style.cssText = `
+    display:block;
+    width:100%;
+    margin-top:4px;
+    padding:4px 0;
+    font-size:11px;
+    color:#b91c1c;
+    background:#fff;
+    border:1px solid #fecaca;
+    border-radius:6px;
+    cursor:pointer;
+  `;
+
+  clear.setAttribute(
+    "aria-label",
+    "Clear all scores for hole " + physicalHole(n)
+  );
+
+  clear.addEventListener("click", () =>
+    clearGameScorecardHole(n)
+  );
+
+  holeCell.append(clear);
+}
+
+row.append(
+  holeCell,
 
         el(
           "td",
