@@ -1349,33 +1349,46 @@ const genericCourseName =
         DO UPDATE SET
 
           pars_json =
-            CASE
-              WHEN
-                jsonb_array_length(
-                  EXCLUDED.pars_json
-                ) =
-                EXCLUDED.holes
+  CASE
+    WHEN
+      COALESCE(
+        jsonb_array_length(
+          scorecard_courses.pars_json
+        ),
+        0
+      ) = 0
 
-              THEN
-                EXCLUDED.pars_json
+      AND jsonb_array_length(
+        EXCLUDED.pars_json
+      ) = EXCLUDED.holes
 
-              ELSE
-                scorecard_courses.pars_json
-            END,
+    THEN
+      EXCLUDED.pars_json
 
-          green_points_json =
-            CASE
-              WHEN
-                jsonb_array_length(
-                  EXCLUDED.green_points_json
-                ) > 0
+    ELSE
+      scorecard_courses.pars_json
+  END,
 
-              THEN
-                EXCLUDED.green_points_json
+green_points_json =
+  CASE
+    WHEN
+      COALESCE(
+        jsonb_array_length(
+          scorecard_courses.green_points_json
+        ),
+        0
+      ) = 0
 
-              ELSE
-                scorecard_courses.green_points_json
-            END,
+      AND jsonb_array_length(
+        EXCLUDED.green_points_json
+      ) > 0
+
+    THEN
+      EXCLUDED.green_points_json
+
+    ELSE
+      scorecard_courses.green_points_json
+  END,
 
           course_rating =
             COALESCE(
@@ -1551,10 +1564,16 @@ if (
 
       DO UPDATE SET
 
-        pars_json =
+                pars_json =
           CASE
             WHEN
-              jsonb_array_length(
+              COALESCE(
+                jsonb_array_length(
+                  scorecard_courses.pars_json
+                ),
+                0
+              ) = 0
+              AND jsonb_array_length(
                 EXCLUDED.pars_json
               ) = 9
             THEN
@@ -1566,7 +1585,13 @@ if (
         green_points_json =
           CASE
             WHEN
-              jsonb_array_length(
+              COALESCE(
+                jsonb_array_length(
+                  scorecard_courses.green_points_json
+                ),
+                0
+              ) = 0
+              AND jsonb_array_length(
                 EXCLUDED.green_points_json
               ) > 0
             THEN
