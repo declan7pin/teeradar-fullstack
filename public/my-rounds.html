@@ -7632,6 +7632,29 @@ function teeAdminCurrentHole() {
     : local;
 }
 
+    function gpsAdminEditTarget(hole) {
+  return {
+    courseId: String(providerGpsCourseId || ""),
+    roundId: String(currentRoundId || ""),
+    roundHole: Number(premiumHoleIndex) + 1,
+    hole: Number(hole)
+  };
+}
+
+function gpsAdminEditTargetMatches(point, hole) {
+  const target = gpsAdminEditTarget(hole);
+
+  return Boolean(
+    point &&
+    target.courseId &&
+    target.roundId &&
+    point.courseId === target.courseId &&
+    point.roundId === target.roundId &&
+    point.roundHole === target.roundHole &&
+    point.hole === target.hole
+  );
+}
+
 function teeAdminSetStatus(message) {
   const status = document.getElementById("teeEditStatus");
 
@@ -7687,6 +7710,17 @@ async function teeAdminSavePoint() {
     teeAdminSetStatus("Tap the map to select a tee position first.");
     return;
   }
+
+  if (!gpsAdminEditTargetMatches(point, hole)) {
+  teeAdminClearPreview();
+  teeAdminSetStatus(
+    "Course or hole changed. Select the tee location again."
+  );
+  alert(
+    "Course or hole changed. Select the tee location again."
+  );
+  return;
+}
 
   const token = getToken();
 
@@ -7993,6 +8027,14 @@ const token = getToken();
      alert("Tap the centre of the green on the map first.");
      return false;
    }
+
+   if (!gpsAdminEditTargetMatches(point, hole)) {
+  greenAdminClearPreview();
+  alert(
+    "Course or hole changed. Select the green location again."
+  );
+  return false;
+}
 
    if (
      !Number.isInteger(hole) ||
@@ -10141,9 +10183,13 @@ gpsMap.on(
       }
 
       greenAdminPendingPoint = {
-        lat: latitude,
-        lng: longitude
-      };
+  lat: latitude,
+  lng: longitude,
+  ...gpsAdminEditTarget(
+    getCurrentProviderGreen()?.hole ??
+    currentGreenGpsHole()
+  )
+};
 
       if (!greenAdminPreviewMarker) {
         const previewIcon = window.L.divIcon({
@@ -10210,9 +10256,10 @@ gpsMap.on(
       }
 
       teeAdminPendingPoint = {
-        latitude,
-        longitude
-      };
+  latitude,
+  longitude,
+  ...gpsAdminEditTarget(teeAdminCurrentHole())
+};
 
       // Create or move the preview marker.
       if (!teeAdminPreviewMarker) {
