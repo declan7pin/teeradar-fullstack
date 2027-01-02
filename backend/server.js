@@ -92,6 +92,36 @@ const SUPER_ADMINS = (process.env.SUPER_ADMIN_EMAILS || "")
   .map((e) => e.trim().toLowerCase())
   .filter(Boolean);
 
+// ============================================================
+// ANALYTICS SUPER ADMIN PROTECTION
+// ============================================================
+
+function requireAnalyticsSuperAdmin(req, res, next) {
+
+  const email = String(
+    req.user?.email || ""
+  ).trim().toLowerCase();
+
+  if (
+    !email ||
+    !SUPER_ADMINS.includes(email)
+  ) {
+    return res.status(403).json({
+      ok: false,
+      error: "Admin access required"
+    });
+  }
+
+  next();
+}
+
+function isPublicAnalyticsEvent(req) {
+  return (
+    req.method === "POST" &&
+    req.path === "/event"
+  );
+}
+
 function isSuperAdmin(email) {
   return SUPER_ADMINS.includes(String(email || "").toLowerCase());
 }
@@ -257,8 +287,11 @@ FROM subscriber_status
 
   return result.rows?.[0] || null;
 }
-
-app.get("/api/analytics/debug", async (req, res) => {
+app.get(
+  "/api/analytics/debug",
+  requireAuth,
+  requireAnalyticsSuperAdmin,
+  async (req, res) => {
   try {
     const total = await db.query(`SELECT COUNT(*)::int AS n FROM analytics;`);
     const byType = await db.query(`
@@ -1301,8 +1334,42 @@ app.get(
 
   handleGolfApiUsage
 );
+// ============================================================
+// PROTECTED ANALYTICS ROUTES
+// ============================================================
 
-app.use("/api/analytics", analyticsRouter);
+app.use(
+  "/api/analytics",
+
+  // Allow public analytics event collection.
+  // All other requests require authentication.
+
+  (req, res, next) => {
+
+    if (isPublicAnalyticsEvent(req)) {
+      return next();
+    }
+
+    return requireAuth(req, res, next);
+  },
+
+  // Require super-admin access for administrative endpoints.
+
+  (req, res, next) => {
+
+    if (isPublicAnalyticsEvent(req)) {
+      return next();
+    }
+
+    return requireAnalyticsSuperAdmin(
+      req,
+      res,
+      next
+    );
+  },
+
+  analyticsRouter
+);
 app.use(bookingViewsRouter);
 // ✅✅✅ END ADD ✅✅✅
 
