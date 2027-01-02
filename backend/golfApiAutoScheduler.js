@@ -1,5 +1,6 @@
 import {
-  getGolfApiMonthlyBudget
+  getGolfApiMonthlyBudget,
+  ensureGolfApiBillingPeriod
 } from "./golfApiQuota.js";
 
 import {
@@ -93,16 +94,32 @@ export async function checkGolfApiAutoSchedule() {
 
   try {
 
-    const budget =
-      await getGolfApiMonthlyBudget();
+    await ensureGolfApiBillingPeriod();
 
-    if (!budget) {
+const budget =
+  await getGolfApiMonthlyBudget();
 
-      return {
-        status: "no_active_billing_period"
-      };
+if (!budget) {
+  return {
+    status: "no_active_billing_period"
+  };
+}
 
-    }
+if (budget.renewal_pending) {
+
+  if (!budget.renewal_probe_ready) {
+    return {
+      status: "awaiting_monthly_renewal",
+
+      verification_started:
+        budget.renewal_probe_started_at
+    };
+  }
+
+  return await runGolfApiAutoImport({
+    dryRun: false
+  });
+}
 
     if (budget.provider_remaining === null) {
 
