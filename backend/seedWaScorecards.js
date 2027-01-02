@@ -783,30 +783,38 @@ export async function seedWaScorecards() {
         now()
       )
 
-      ON CONFLICT (name, state, holes)
+ON CONFLICT (lower(name), state, holes)
 
-      DO UPDATE SET
-        pars_json = EXCLUDED.pars_json,
+DO UPDATE SET
 
-        course_rating =
-          COALESCE(
-            EXCLUDED.course_rating,
-            scorecard_courses.course_rating
-          ),
+  pars_json = CASE
+    WHEN COALESCE(
+      scorecard_courses.pars_json,
+      '[]'::jsonb
+    ) = '[]'::jsonb
+    THEN EXCLUDED.pars_json
+    ELSE scorecard_courses.pars_json
+  END,
 
-        slope_rating =
-          COALESCE(
-            EXCLUDED.slope_rating,
-            scorecard_courses.slope_rating
-          ),
+  course_rating =
+    COALESCE(
+      scorecard_courses.course_rating,
+      EXCLUDED.course_rating
+    ),
 
-        tee_colour =
-          COALESCE(
-            EXCLUDED.tee_colour,
-            scorecard_courses.tee_colour
-          ),
+  slope_rating =
+    COALESCE(
+      scorecard_courses.slope_rating,
+      EXCLUDED.slope_rating
+    ),
 
-        updated_at = now();
+  tee_colour =
+    COALESCE(
+      NULLIF(scorecard_courses.tee_colour, ''),
+      EXCLUDED.tee_colour
+    ),
+
+  updated_at = now();
       `,
       [
         course.name,
