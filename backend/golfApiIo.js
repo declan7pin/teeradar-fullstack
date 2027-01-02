@@ -1351,10 +1351,10 @@ const genericCourseName =
         )
 
         ON CONFLICT (
-          name,
-          state,
-          holes
-        )
+  lower(name),
+  state,
+  holes
+)
 
         DO UPDATE SET
 
@@ -1567,10 +1567,10 @@ if (
       )
 
       ON CONFLICT (
-        name,
-        state,
-        holes
-      )
+  lower(name),
+  state,
+  holes
+)
 
       DO UPDATE SET
 
