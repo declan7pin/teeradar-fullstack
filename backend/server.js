@@ -13,6 +13,9 @@ import { ensureCoursePaymentModeSchema } from "./paymentMigrate.js";
 import { ensureSubscriberStatusSchema } from "./subscriberMigrate.js";
 // ✅ NEW: cookies (needed for booking admin auth cookie)
 import cookieParser from "cookie-parser";
+import {
+  startGolfApiAutoScheduler
+} from "./golfApiAutoScheduler.js";
 
 // ✅ NEW: booking routes
 import bookingRoutes from "./bookingRoutes.js";
@@ -2539,6 +2542,7 @@ const analyticsRefreshTimer = setInterval(() => {
 analyticsRefreshTimer.unref();
 
 app.listen(PORT, () => {
+    startGolfApiAutoScheduler();
   console.log(`✅ TeeRadar backend running on port ${PORT}`);
 });
 
