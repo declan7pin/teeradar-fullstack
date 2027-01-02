@@ -1,7 +1,7 @@
 import db from "./db.js";
-
 import {
-  getGolfApiMonthlyBudget
+  getGolfApiMonthlyBudget,
+  ensureGolfApiBillingPeriod
 } from "./golfApiQuota.js";
 
 import {
@@ -73,14 +73,20 @@ async function selectNextImport(budget) {
       Number(budget.automatic_calls)
   );
 
-  if (
-    budget.provider_remaining === null ||
-    Number(budget.calls_remaining) <=
-      Number(budget.reserved_calls) ||
-    remaining <= 0
-  ) {
+  if (budget.renewal_pending) {
+
+  if (!budget.renewal_probe_ready) {
     return null;
   }
+
+} else if (
+  budget.provider_remaining === null ||
+  Number(budget.calls_remaining) <=
+    Number(budget.reserved_calls) ||
+  remaining <= 0
+) {
+  return null;
+}
 
   // ----------------------------------------------------------
   // GET STATE ALLOWANCES
@@ -494,35 +500,44 @@ export async function runGolfApiAutoImport({
     // CHECK ACTIVE MONTHLY ALLOWANCE
     // --------------------------------------------------------
 
-    const budget =
-      await getGolfApiMonthlyBudget();
+    await ensureGolfApiBillingPeriod();
 
-    if (!budget) {
+const budget =
+  await getGolfApiMonthlyBudget();
 
-      return {
-        status: "no_active_billing_period"
-      };
+if (!budget) {
+  return {
+    status: "no_active_billing_period"
+  };
+}
 
-    }
+if (
+  budget.renewal_pending &&
+  !budget.renewal_probe_ready
+) {
+  return {
+    status: "awaiting_monthly_renewal"
+  };
+}
 
-    if (budget.provider_remaining === null) {
+if (
+  !budget.renewal_pending &&
+  budget.provider_remaining === null
+) {
+  return {
+    status: "provider_allowance_unknown"
+  };
+}
 
-      return {
-        status: "provider_allowance_unknown"
-      };
-
-    }
-
-    if (
-      Number(budget.calls_remaining) <=
-      Number(budget.reserved_calls)
-    ) {
-
-      return {
-        status: "reserved_allowance_reached"
-      };
-
-    }
+if (
+  !budget.renewal_pending &&
+  Number(budget.calls_remaining) <=
+    Number(budget.reserved_calls)
+) {
+  return {
+    status: "reserved_allowance_reached"
+  };
+}
 
     // Avoid starting a download immediately before reset.
     const millisecondsUntilReset =
