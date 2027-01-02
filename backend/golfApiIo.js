@@ -132,9 +132,9 @@ let reservation = null;
     if (reservation) {
 
       await updateGolfApiProviderRemaining(
-        json.apiRequestsLeft,
-        reservation.billing_period_start
-      );
+  json.apiRequestsLeft,
+  reservation.billing_period_key
+);
 
     }
   }
