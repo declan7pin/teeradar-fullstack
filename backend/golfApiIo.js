@@ -131,9 +131,13 @@ let reservation = null;
 
     if (reservation) {
 
-      await updateGolfApiProviderRemaining(
+     await updateGolfApiProviderRemaining(
   json.apiRequestsLeft,
-  reservation.billing_period_key
+  reservation.billing_period_key,
+  {
+    renewalProbe:
+      reservation.renewal_probe === true
+  }
 );
 
     }
