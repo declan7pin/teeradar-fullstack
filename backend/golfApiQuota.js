@@ -21,6 +21,7 @@ const STATE_MONTHLY_LIMIT = 10;
 export async function getGolfApiMonthlyBudget() {
   const { rows } = await db.query(`
     SELECT *,
+      billing_period_start::text AS billing_period_key,
       GREATEST(
         0,
         LEAST(
@@ -168,15 +169,22 @@ export async function reserveGolfApiRequest({
 
     // --------------------------------------------------------
     // LOCK THE ACTIVE MONTHLY BUDGET
+    // Preserve the exact PostgreSQL billing period timestamp.
     // --------------------------------------------------------
 
     const budgetResult = await client.query(`
-      SELECT *
+      SELECT *,
+        billing_period_start::text AS billing_period_key
+
       FROM golf_api_monthly_budget
+
       WHERE billing_period_start <= NOW()
         AND billing_period_end > NOW()
+
       ORDER BY billing_period_start DESC
+
       LIMIT 1
+
       FOR UPDATE
     `);
 
@@ -211,6 +219,7 @@ export async function reserveGolfApiRequest({
         : Number(budget.provider_remaining);
 
     // Do not assume an uninitialised provider balance.
+
     if (providerRemaining === null) {
       throw quotaError(
         "golf_api_monthly_limit",
@@ -273,14 +282,18 @@ export async function reserveGolfApiRequest({
           calls_used,
           courses_imported
         )
+
         VALUES ($1, $2, 0, 0)
+
         ON CONFLICT (
           billing_period_start,
           state
         )
+
         DO NOTHING
+
       `, [
-        budget.billing_period_start,
+        budget.billing_period_key,
         normalisedState
       ]);
 
@@ -290,17 +303,28 @@ export async function reserveGolfApiRequest({
 
       const stateResult = await client.query(`
         SELECT *
+
         FROM golf_api_monthly_state_budget
+
         WHERE billing_period_start = $1
           AND state = $2
+
         FOR UPDATE
+
       `, [
-        budget.billing_period_start,
+        budget.billing_period_key,
         normalisedState
       ]);
 
       const stateBudget =
         stateResult.rows[0];
+
+      if (!stateBudget) {
+        throw quotaError(
+          "golf_api_reservation_failed",
+          "GolfAPI state budget could not be found"
+        );
+      }
 
       if (
         Number(stateBudget.calls_used) + calls >
@@ -316,18 +340,31 @@ export async function reserveGolfApiRequest({
       // RESERVE STATE CALLS
       // ------------------------------------------------------
 
-      await client.query(`
+      const stateUpdate = await client.query(`
         UPDATE golf_api_monthly_state_budget
+
         SET
           calls_used = calls_used + $3,
           updated_at = NOW()
+
         WHERE billing_period_start = $1
           AND state = $2
+
       `, [
-        budget.billing_period_start,
+        budget.billing_period_key,
         normalisedState,
         calls
       ]);
+
+      if (stateUpdate.rowCount !== 1) {
+
+        throw quotaError(
+          "golf_api_reservation_failed",
+          "GolfAPI state budget could not be updated"
+        );
+
+      }
+
     }
 
     // --------------------------------------------------------
@@ -336,7 +373,9 @@ export async function reserveGolfApiRequest({
 
     const updatedResult = await client.query(`
       UPDATE golf_api_monthly_budget
+
       SET
+
         calls_used = calls_used + $2,
 
         automatic_calls =
@@ -357,26 +396,48 @@ export async function reserveGolfApiRequest({
 
       WHERE billing_period_start = $1
 
-      RETURNING *
+      RETURNING *,
+        billing_period_start::text AS billing_period_key
+
     `, [
-      budget.billing_period_start,
+      budget.billing_period_key,
       calls,
       automatic
     ]);
 
+    // --------------------------------------------------------
+    // VERIFY THE RESERVATION SUCCEEDED
+    // --------------------------------------------------------
+
+    const reservedBudget =
+      updatedResult.rows[0];
+
+    if (!reservedBudget) {
+
+      throw quotaError(
+        "golf_api_reservation_failed",
+        "GolfAPI monthly budget could not be updated"
+      );
+
+    }
+
     await client.query("COMMIT");
 
-    return updatedResult.rows[0];
+    return reservedBudget;
 
   } catch (err) {
 
     try {
+
       await client.query("ROLLBACK");
+
     } catch (rollbackError) {
+
       console.error(
         "GolfAPI quota rollback failed:",
         rollbackError.message
       );
+
     }
 
     throw err;
@@ -386,6 +447,7 @@ export async function reserveGolfApiRequest({
     client.release();
 
   }
+
 }
 
 // ============================================================
@@ -403,10 +465,13 @@ export async function getGolfApiMonthlyStateBudgets() {
 
   const { rows } = await db.query(`
     SELECT *
+
     FROM golf_api_monthly_state_budget
+
     WHERE billing_period_start = $1
+
   `, [
-    budget.billing_period_start
+    budget.billing_period_key
   ]);
 
   return AUTOMATIC_STATES.map((state) => {
@@ -419,6 +484,7 @@ export async function getGolfApiMonthlyStateBudgets() {
       Number(existing?.calls_used || 0);
 
     return {
+
       state,
 
       monthly_limit:
@@ -435,8 +501,11 @@ export async function getGolfApiMonthlyStateBudgets() {
 
       courses_imported:
         Number(existing?.courses_imported || 0)
+
     };
+
   });
+
 }
 
 // ============================================================
@@ -468,16 +537,21 @@ export async function recordGolfApiCourseImported(
 
   const result = await db.query(`
     UPDATE golf_api_monthly_state_budget
+
     SET
       courses_imported = courses_imported + 1,
       updated_at = NOW()
+
     WHERE billing_period_start = $1
       AND state = $2
+
     RETURNING *
+
   `, [
     billingPeriodStart,
     normalisedState
   ]);
 
   return result.rows[0] || null;
+
 }
