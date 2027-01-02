@@ -1807,7 +1807,7 @@ router.delete("/users/:id", async (req, res) => {
 // GOLFAPI USAGE ANALYTICS
 // ============================================================
 
-async function handleGolfApiUsage(req, res) {
+export async function handleGolfApiUsage(req, res) {
   try {
     res.set("Cache-Control", "no-store");
 
