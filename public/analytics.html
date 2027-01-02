@@ -668,6 +668,195 @@ nav a:hover{
 </div>
 <p class="page-sub">Live tee-time engagement across Western Australia.</p>
 
+  <!-- GOLFAPI USAGE -->
+<section class="card" style="margin:16px 0;padding:20px;">
+
+  <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+
+    <div class="section-title" style="margin:0;">
+      GolfAPI usage
+    </div>
+
+    <button
+      id="btnGolfApiRefresh"
+      class="secondary"
+      type="button"
+      style="padding:8px 12px;border-radius:999px;"
+    >
+      Refresh
+    </button>
+
+  </div>
+
+  <p id="golfApiStatus" class="muted-note" role="status">
+    Loading GolfAPI usage…
+  </p>
+
+  <div id="golfApiContent" hidden>
+
+    <div style="
+      display:grid;
+      grid-template-columns:repeat(auto-fit,minmax(130px,1fr));
+      gap:12px;
+      margin-top:14px;
+    ">
+
+      <article class="card">
+        <div class="card-label">Monthly usage</div>
+        <div class="card-value" id="golfApiUsed">—</div>
+      </article>
+
+      <article class="card">
+        <div class="card-label">Calls remaining</div>
+        <div class="card-value" id="golfApiRemaining"
+          style="color:var(--teal);">—</div>
+      </article>
+
+      <article class="card">
+        <div class="card-label">Automatic calls</div>
+        <div class="card-value" id="golfApiAutomatic">—</div>
+      </article>
+
+      <article class="card">
+        <div class="card-label">User-triggered calls</div>
+        <div class="card-value" id="golfApiManual">—</div>
+      </article>
+
+      <article class="card">
+        <div class="card-label">Available automatic calls</div>
+        <div class="card-value" id="golfApiAvailable">—</div>
+      </article>
+
+      <article class="card">
+        <div class="card-label">Protected golfer reserve</div>
+        <div class="card-value" id="golfApiReserved">—</div>
+      </article>
+
+      <article class="card">
+        <div class="card-label">Courses imported</div>
+        <div class="card-value" id="golfApiImported">—</div>
+      </article>
+
+    </div>
+
+    <div style="
+      display:flex;
+      height:12px;
+      margin-top:16px;
+      border-radius:999px;
+      overflow:hidden;
+      background:#e2e8f0;
+    ">
+
+      <div id="golfApiBarPrevious"
+        style="background:#94a3b8;width:0%;"></div>
+
+      <div id="golfApiBarAutomatic"
+        style="background:#2563eb;width:0%;"></div>
+
+      <div id="golfApiBarManual"
+        style="background:#7c3aed;width:0%;"></div>
+
+      <div id="golfApiBarAvailable"
+        style="background:#16a34a;width:0%;"></div>
+
+      <div id="golfApiBarReserved"
+        style="background:#eab308;width:0%;"></div>
+
+    </div>
+
+    <div id="golfApiUsageLegend"
+      class="muted-note"
+      style="margin-top:8px;">
+    </div>
+
+    <div class="section-title">
+      State allowances
+    </div>
+
+    <div style="overflow-x:auto;">
+
+      <table class="users-table">
+
+        <thead>
+          <tr>
+            <th>State</th>
+            <th>Calls used</th>
+            <th>Remaining</th>
+            <th>Courses imported</th>
+          </tr>
+        </thead>
+
+        <tbody id="golfApiStateRows"></tbody>
+
+      </table>
+
+    </div>
+
+    <div class="section-title">
+      Recent automatic imports
+    </div>
+
+    <div style="overflow-x:auto;">
+
+      <table class="users-table">
+
+        <thead>
+          <tr>
+            <th>Course</th>
+            <th>State</th>
+            <th>Status</th>
+            <th>Attempts</th>
+            <th>Updated</th>
+          </tr>
+        </thead>
+
+        <tbody id="golfApiHistoryRows"></tbody>
+
+      </table>
+
+    </div>
+
+    <div style="
+      margin-top:16px;
+      padding:12px;
+      background:#f8fafc;
+      border:1px solid var(--border);
+      border-radius:10px;
+      font-size:13px;
+      line-height:1.8;
+    ">
+
+      <strong>Billing period</strong>
+
+      <div id="golfApiBillingPeriod">—</div>
+
+      <div>
+        Next renewal:
+        <strong id="golfApiRenewal">—</strong>
+      </div>
+
+      <div>
+        Verification:
+        <strong id="golfApiVerification">—</strong>
+      </div>
+
+      <div>
+        Provider calls remaining:
+        <strong id="golfApiProviderRemaining">—</strong>
+      </div>
+
+    </div>
+
+    <div class="muted-note"
+      id="golfApiUpdated"
+      style="margin-top:10px;">
+    </div>
+
+  </div>
+
+</section>
+
 <!-- Analytics filters -->
 <section class="card" style="margin-bottom:18px;">
   <div class="card-label">Analytics filters</div>
@@ -5743,8 +5932,383 @@ function wireAnalyticsFilters() {
   }
 }
 
+  // ============================================================
+// GOLFAPI USAGE DASHBOARD
+// ============================================================
+
+function formatGolfApiDate(value) {
+  if (!value) return "—";
+
+  const date = new Date(value);
+
+  if (Number.isNaN(date.getTime())) {
+    return "—";
+  }
+
+  return date.toLocaleDateString("en-AU", {
+    timeZone: "Australia/Perth",
+    day: "numeric",
+    month: "short",
+    year: "numeric"
+  });
+}
+
+function formatGolfApiDateTime(value) {
+  if (!value) return "—";
+
+  const date = new Date(value);
+
+  if (Number.isNaN(date.getTime())) {
+    return "—";
+  }
+
+  return date.toLocaleString("en-AU", {
+    timeZone: "Australia/Perth",
+    day: "numeric",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit"
+  });
+}
+
+function renderGolfApiTable(id, rows, emptyMessage, columns) {
+
+  const tbody = document.getElementById(id);
+
+  if (!tbody) return;
+
+  tbody.replaceChildren();
+
+  if (!rows.length) {
+
+    const tr = document.createElement("tr");
+    const td = document.createElement("td");
+
+    td.colSpan = columns;
+    td.textContent = emptyMessage;
+
+    tr.appendChild(td);
+    tbody.appendChild(tr);
+
+    return;
+  }
+
+  for (const values of rows) {
+
+    const tr = document.createElement("tr");
+
+    tr.style.cursor = "default";
+
+    for (const value of values) {
+
+      const td = document.createElement("td");
+
+      td.textContent = String(value ?? "—");
+
+      tr.appendChild(td);
+    }
+
+    tbody.appendChild(tr);
+  }
+}
+
+function setGolfApiBar(id, calls, limit) {
+
+  const el = document.getElementById(id);
+
+  if (!el) return;
+
+  const percentage = limit > 0
+    ? Math.max(
+        0,
+        Math.min(100, Number(calls) / limit * 100)
+      )
+    : 0;
+
+  el.style.width = `${percentage}%`;
+}
+
+let golfApiUsageLoading = false;
+
+async function loadGolfApiUsage() {
+
+  if (golfApiUsageLoading) return;
+
+  golfApiUsageLoading = true;
+
+  const status =
+    document.getElementById("golfApiStatus");
+
+  const content =
+    document.getElementById("golfApiContent");
+
+  const refresh =
+    document.getElementById("btnGolfApiRefresh");
+
+  if (refresh) refresh.disabled = true;
+
+  if (status) {
+    status.textContent = "Loading GolfAPI usage…";
+  }
+
+  try {
+
+    const data = await tryFetchJson(
+      "/api/analytics/golf-api"
+    );
+
+    if (!data?.ok) {
+      throw new Error("Unable to load GolfAPI usage");
+    }
+
+    const b = data.budget;
+
+    if (!b) {
+
+      if (content) content.hidden = true;
+
+      if (status) {
+        status.textContent =
+          "No active GolfAPI billing period.";
+      }
+
+      return;
+    }
+
+    if (content) content.hidden = false;
+
+    if (status) {
+
+      status.textContent = !data.quotaEnabled
+        ? "Monthly quota enforcement disabled"
+        : !data.automaticEnabled
+          ? "Automatic imports disabled"
+          : b.renewal_pending
+            ? "Awaiting monthly renewal verification"
+            : "Automatic imports enabled";
+    }
+
+    setText(
+      "golfApiUsed",
+      `${b.calls_used} / ${b.monthly_limit}`
+    );
+
+    setText(
+      "golfApiRemaining",
+      String(b.calls_remaining)
+    );
+
+    setText(
+      "golfApiAutomatic",
+      `${b.automatic_calls} / ${b.automatic_limit}`
+    );
+
+    setText(
+      "golfApiManual",
+      String(b.manual_calls)
+    );
+
+    setText(
+      "golfApiAvailable",
+      String(b.available_automatic_calls)
+    );
+
+    setText(
+      "golfApiReserved",
+      `${b.protected_calls} / ${b.reserved_calls}`
+    );
+
+    setText(
+      "golfApiImported",
+      String(data.courses_imported || 0)
+    );
+
+    setGolfApiBar(
+      "golfApiBarPrevious",
+      b.previously_used_calls,
+      b.monthly_limit
+    );
+
+    setGolfApiBar(
+      "golfApiBarAutomatic",
+      b.automatic_calls,
+      b.monthly_limit
+    );
+
+    setGolfApiBar(
+      "golfApiBarManual",
+      b.manual_calls,
+      b.monthly_limit
+    );
+
+    setGolfApiBar(
+      "golfApiBarAvailable",
+      b.available_automatic_calls,
+      b.monthly_limit
+    );
+
+    setGolfApiBar(
+      "golfApiBarReserved",
+      b.protected_calls,
+      b.monthly_limit
+    );
+
+    setText(
+      "golfApiUsageLegend",
+      `Previously used: ${b.previously_used_calls} • ` +
+      `Automatic: ${b.automatic_calls} • ` +
+      `Manual: ${b.manual_calls} • ` +
+      `Available automatic: ${b.available_automatic_calls} • ` +
+      `Reserved: ${b.protected_calls}`
+    );
+
+    // --------------------------------------------------------
+    // STATE ALLOWANCES
+    // --------------------------------------------------------
+
+    renderGolfApiTable(
+      "golfApiStateRows",
+
+      (data.states || []).map(row => [
+        row.state,
+        `${row.calls_used} / ${row.monthly_limit}`,
+        row.calls_remaining,
+        row.courses_imported
+      ]),
+
+      "No state allowances available.",
+      4
+    );
+
+    // --------------------------------------------------------
+    // IMPORT HISTORY
+    // --------------------------------------------------------
+
+    renderGolfApiTable(
+      "golfApiHistoryRows",
+
+      (data.history || []).map(row => {
+
+        const club =
+          row.club_name ||
+          row.golfapi_course_id;
+
+        const course = row.course_name
+          ? `${club} — ${row.course_name}`
+          : club;
+
+        const importStatus = String(
+          row.status || "unknown"
+        );
+
+        const label =
+          importStatus.charAt(0).toUpperCase() +
+          importStatus.slice(1);
+
+        return [
+          course,
+          row.state,
+          row.has_error
+            ? `${label} — check logs`
+            : label,
+          row.attempts,
+          formatGolfApiDateTime(row.updated_at)
+        ];
+      }),
+
+      "No automatic imports this billing period.",
+      5
+    );
+
+    // --------------------------------------------------------
+    // BILLING PERIOD AND VERIFICATION
+    // --------------------------------------------------------
+
+    setText(
+      "golfApiBillingPeriod",
+      `${formatGolfApiDate(b.billing_period_start)} — ` +
+      `${formatGolfApiDate(b.billing_period_end)}`
+    );
+
+    setText(
+      "golfApiRenewal",
+      formatGolfApiDate(b.billing_period_end)
+    );
+
+    let verification = "Current allowance confirmed";
+
+    if (b.renewal_pending) {
+
+      if (b.renewal_probe_started_at) {
+        verification =
+          "Verification request awaiting confirmation";
+      } else if (b.renewal_probe_ready) {
+        verification =
+          "Ready for verification request";
+      } else {
+        verification =
+          "Monthly renewal safety window";
+      }
+
+    } else if (b.renewal_verified_at) {
+
+      verification =
+        "Verified " +
+        formatGolfApiDateTime(b.renewal_verified_at);
+    }
+
+    if (
+      b.provider_remaining === null &&
+      !b.renewal_pending
+    ) {
+      verification = "Provider allowance unknown";
+    }
+
+    setText(
+      "golfApiVerification",
+      verification
+    );
+
+    setText(
+      "golfApiProviderRemaining",
+      b.provider_remaining ?? "Unknown"
+    );
+
+    setText(
+      "golfApiUpdated",
+      "Dashboard refreshed: " +
+      formatGolfApiDateTime(new Date()) +
+      " AWST"
+    );
+
+  } catch (err) {
+
+    console.warn("GolfAPI analytics:", err);
+
+    if (content) content.hidden = true;
+
+    if (status) {
+      status.textContent =
+        "GolfAPI usage unavailable. Check admin access or Render logs.";
+    }
+
+  } finally {
+
+    golfApiUsageLoading = false;
+
+    if (refresh) refresh.disabled = false;
+  }
+}
+
 // ✅ ONE load handler ONLY (fast first paint)
 window.addEventListener("load", () => {
+
+  document
+    .getElementById("btnGolfApiRefresh")
+    ?.addEventListener("click", loadGolfApiUsage);
+
+  setTimeout(loadGolfApiUsage, 250);
+
   try {
     wireAnalyticsFilters();
 
