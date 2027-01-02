@@ -64,7 +64,7 @@ function isComplete(course) {
 
 async function selectNextImport(budget) {
 
-  const period = budget.billing_period_start;
+  const period = budget.billing_period_key;
 
   const remaining = Math.min(
     Number(budget.calls_remaining),
