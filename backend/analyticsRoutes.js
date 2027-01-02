@@ -13,6 +13,10 @@ import * as analyticsDb from "./db/analyticsDb.js";
  */
 import db from "./db.js";
 
+import {
+  getGolfApiMonthlyBudget
+} from "./golfApiQuota.js";
+
 /**
  * ✅ ALSO write Postgres analytics (backend/analytics.js) if present
  * Use namespace import so missing exports never crash boot.
@@ -1798,5 +1802,226 @@ router.delete("/users/:id", async (req, res) => {
     return res.status(500).json({ ok: false, error: "delete_failed", detail: err.message });
   }
 });
+
+// ============================================================
+// GOLFAPI USAGE ANALYTICS
+// ============================================================
+
+async function handleGolfApiUsage(req, res) {
+  try {
+    res.set("Cache-Control", "no-store");
+
+    const quotaEnabled =
+      String(
+        process.env.GOLF_API_MONTHLY_QUOTA_ENABLED || ""
+      ).trim().toLowerCase() === "true";
+
+    const automaticEnabled =
+      quotaEnabled &&
+      String(
+        process.env.GOLF_API_AUTO_IMPORT_ENABLED || ""
+      ).trim().toLowerCase() === "true";
+
+    const budget =
+      await getGolfApiMonthlyBudget();
+
+    if (!budget) {
+      return res.json({
+        ok: true,
+        quotaEnabled,
+        automaticEnabled,
+        budget: null,
+        states: [],
+        history: []
+      });
+    }
+
+    const period = budget.billing_period_key;
+
+    // --------------------------------------------------------
+    // MONTHLY STATE ALLOWANCES
+    // --------------------------------------------------------
+
+    const stateResult = await db.query(`
+      SELECT
+        state,
+        calls_used,
+        courses_imported
+      FROM golf_api_monthly_state_budget
+      WHERE billing_period_start = $1
+    `, [period]);
+
+    const states = ["WA", "VIC", "NSW", "QLD"].map(
+      state => {
+        const row = stateResult.rows.find(
+          item => item.state === state
+        );
+
+        const used = Number(row?.calls_used || 0);
+
+        return {
+          state,
+          monthly_limit: 10,
+          calls_used: used,
+          calls_remaining: Math.max(0, 10 - used),
+          courses_imported: Number(
+            row?.courses_imported || 0
+          )
+        };
+      }
+    );
+
+    // --------------------------------------------------------
+    // RECENT IMPORT HISTORY
+    // --------------------------------------------------------
+
+    const historyResult = await db.query(`
+      SELECT
+        h.golfapi_course_id,
+        h.state,
+        h.status,
+        h.attempts,
+        h.updated_at,
+
+        c.club_name,
+        c.course_name,
+
+        (h.last_error IS NOT NULL) AS has_error
+
+      FROM golf_api_auto_import_history h
+
+      LEFT JOIN golf_api_courses c
+        ON c.golfapi_course_id = h.golfapi_course_id
+
+      WHERE h.billing_period_start = $1
+
+      ORDER BY h.updated_at DESC
+
+      LIMIT 20
+    `, [period]);
+
+    // --------------------------------------------------------
+    // CALCULATE ACTUAL AVAILABLE AUTOMATIC CALLS
+    // --------------------------------------------------------
+
+    const monthlyLimit =
+      Number(budget.monthly_limit);
+
+    const callsUsed =
+      Number(budget.calls_used);
+
+    const remaining =
+      Number(budget.calls_remaining);
+
+    const reserved =
+      Number(budget.reserved_calls);
+
+    const automaticCalls =
+      Number(budget.automatic_calls);
+
+    const manualCalls =
+      Number(budget.manual_calls);
+
+    const stateRemaining = states.reduce(
+      (total, state) =>
+        total + state.calls_remaining,
+      0
+    );
+
+    const availableAutomatic =
+      budget.renewal_pending
+        ? 0
+        : Math.max(
+            0,
+            Math.min(
+              remaining - reserved,
+              monthlyLimit - reserved - automaticCalls,
+              stateRemaining
+            )
+          );
+
+    return res.json({
+      ok: true,
+
+      quotaEnabled,
+      automaticEnabled,
+
+      budget: {
+        billing_period_start:
+          budget.billing_period_start,
+
+        billing_period_end:
+          budget.billing_period_end,
+
+        monthly_limit: monthlyLimit,
+
+        calls_used: callsUsed,
+
+        calls_remaining: remaining,
+
+        reserved_calls: reserved,
+
+        protected_calls: Math.min(
+          reserved,
+          remaining
+        ),
+
+        automatic_calls: automaticCalls,
+
+        automatic_limit:
+          monthlyLimit - reserved,
+
+        manual_calls: manualCalls,
+
+        previously_used_calls: Math.max(
+          0,
+          callsUsed - automaticCalls - manualCalls
+        ),
+
+        available_automatic_calls:
+          availableAutomatic,
+
+        provider_remaining:
+          budget.provider_remaining,
+
+        renewal_pending:
+          budget.renewal_pending,
+
+        renewal_probe_ready:
+          budget.renewal_probe_ready,
+
+        renewal_probe_started_at:
+          budget.renewal_probe_started_at,
+
+        renewal_verified_at:
+          budget.renewal_verified_at,
+
+        updated_at:
+          budget.updated_at
+      },
+
+      states,
+
+      history: historyResult.rows,
+
+      courses_imported: states.reduce(
+        (total, state) =>
+          total + state.courses_imported,
+        0
+      )
+    });
+
+  } catch (err) {
+    console.error(
+      "GolfAPI analytics error:",
+      err.message
+    );
+
+    return res.status(500).json({
+      ok: false,
+      error: "GolfAPI analytics unavailable"
+    });
+  }
+}
 
 export default router;
