@@ -34,7 +34,10 @@ import { seedVicScorecards } from "./seedVicScorecards.js";
 import { seedSaScorecards } from "./seedSaScorecards.js";
 import { seedTasScorecards } from "./seedTasScorecards.js";
 import { seedActScorecards } from "./seedActScorecards.js";
-import analyticsRouter, { backfillAnalyticsDailySummaryOnce } from "./analyticsRoutes.js";
+import analyticsRouter, {
+  backfillAnalyticsDailySummaryOnce,
+  handleGolfApiUsage
+} from "./analyticsRoutes.js";
 import { scrapeCourse } from "./scrapers/scrapeCourse.js";
 import groupVotesRouter from "./groupVotesRoutes.js";
 import { ensureGroupVotesTables } from "./groupVotesMigrate.js";
@@ -1268,6 +1271,37 @@ app.use("/api/book", (req, res, next) => {
 // ✅✅✅ ADD THIS ✅✅✅
 app.use(bookingAnalyticsRouter);
 // ✅✅✅ END ADD ✅✅✅
+// ============================================================
+// PROTECTED GOLFAPI ADMIN ANALYTICS
+// ============================================================
+
+app.get(
+  "/api/analytics/golf-api",
+
+  requireAuth,
+
+  (req, res, next) => {
+
+    const email = String(
+      req.user?.email || ""
+    ).trim().toLowerCase();
+
+    if (
+      !email ||
+      !SUPER_ADMINS.includes(email)
+    ) {
+      return res.status(403).json({
+        ok: false,
+        error: "Admin access required"
+      });
+    }
+
+    next();
+  },
+
+  handleGolfApiUsage
+);
+
 app.use("/api/analytics", analyticsRouter);
 app.use(bookingViewsRouter);
 // ✅✅✅ END ADD ✅✅✅
